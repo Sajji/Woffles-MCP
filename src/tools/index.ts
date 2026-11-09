@@ -79,6 +79,7 @@ import { searchSubjectTool, executeSearchSubject } from './search-subject.js';
 import { searchCatalogColumnsTool, executeSearchCatalogColumns } from './search-catalog-columns.js';
 import { findWorkflowDefinitionsTool, executeFindWorkflowDefinitions } from './find-workflow-definitions.js';
 import { findWorkflowTasksTool, executeFindWorkflowTasks } from './find-workflow-tasks.js';
+import { findWorkflowInstancesTool, executeFindWorkflowInstances } from './find-workflow-instances.js';
 import { startWorkflowInstanceTool, executeStartWorkflowInstance } from './start-workflow-instance.js';
 import { completeWorkflowTaskTool, executeCompleteWorkflowTask } from './complete-workflow-task.js';
 import { findCommentsTool, executeFindComments } from './find-comments.js';
@@ -190,6 +191,7 @@ const TOOL_DEFINITIONS: Array<[any, Executor]> = [
   [searchCatalogColumnsTool, executeSearchCatalogColumns],
   [findWorkflowDefinitionsTool, executeFindWorkflowDefinitions],
   [findWorkflowTasksTool, executeFindWorkflowTasks],
+  [findWorkflowInstancesTool, executeFindWorkflowInstances],
   [startWorkflowInstanceTool, executeStartWorkflowInstance],
   [completeWorkflowTaskTool, executeCompleteWorkflowTask],
   [findCommentsTool, executeFindComments],

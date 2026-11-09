@@ -2,6 +2,7 @@ import { ok, okPretty, okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { isNotFound } from '../utils/collibra-client.js';
 import { relationTypeLabels } from '../utils/relations.js';
+import { findEventWorkflows, trackInstancesAction, triggeredField } from '../utils/workflows.js';
 import { clientFor } from './_context.js';
 
 export const bulkDeleteAssetsTool = {
@@ -71,6 +72,14 @@ export async function executeBulkDeleteAssets(args: any): Promise<ToolResult> {
   const found = lookups.filter((l) => !l.notFound);
   const missing = lookups.filter((l) => l.notFound);
 
+  // ASSET_REMOVED workflows that may start.
+  const triggered = found.length
+    ? await findEventWorkflows(client, instance_name, ['ASSET_REMOVED'], {
+        assetIds: found.map((f) => f.assetId),
+        assetTypeIds: found.map((f) => f.type?.id).filter((id): id is string => !!id),
+      })
+    : [];
+
   if (!confirm) {
     return okPretty({
       mode: 'PREVIEW — no changes made',
@@ -79,6 +88,7 @@ export async function executeBulkDeleteAssets(args: any): Promise<ToolResult> {
       notFound: missing.length,
       details: lookups,
       warning: 'DELETE is irreversible. Verify every asset above before confirming.',
+      ...triggeredField(triggered),
       instructions: 'To apply, call again with confirm=true.',
     });
   }
@@ -107,8 +117,10 @@ export async function executeBulkDeleteAssets(args: any): Promise<ToolResult> {
       name: l.name,
       action: l.notFound ? 'NOT FOUND' : 'DELETED',
     })),
+    ...(triggered.length ? { workflowsTriggered: triggered } : {}),
   }, [
     { tool: 'query_assets', args: { instance_name, asset_type_name: '<type>' }, why: 'Re-query the affected asset type to confirm deletion.' },
+    ...(triggered.length ? [trackInstancesAction(instance_name, found.length === 1 ? found[0].assetId : undefined)] : []),
   ], true);
 }
 
@@ -176,6 +188,16 @@ export async function executeBulkDeleteRelations(args: any): Promise<ToolResult>
   const found = lookups.filter((l) => !l.notFound);
   const missing = lookups.filter((l) => l.notFound);
 
+  // RELATION_REMOVED_* workflows that may start on the source or target assets.
+  const triggered = found.length
+    ? await findEventWorkflows(
+        client,
+        instance_name,
+        ['RELATION_REMOVED_AND_ASSET_WAS_SOURCE', 'RELATION_REMOVED_AND_ASSET_WAS_TARGET'],
+        { assetIds: found.flatMap((f: any) => [f.source?.id, f.target?.id]).filter((id): id is string => !!id) },
+      )
+    : [];
+
   if (!confirm) {
     return okPretty({
       mode: 'PREVIEW — no changes made',
@@ -183,6 +205,7 @@ export async function executeBulkDeleteRelations(args: any): Promise<ToolResult>
       toDelete: found.length,
       notFound: missing.length,
       details: lookups,
+      ...triggeredField(triggered),
       instructions: 'To apply, call again with confirm=true.',
     });
   }
@@ -202,7 +225,7 @@ export async function executeBulkDeleteRelations(args: any): Promise<ToolResult>
     found.map((f) => f.relationId),
   );
 
-  return okPretty({
+  const output = {
     mode: 'APPLIED',
     deleted: found.length,
     notFound: missing.length,
@@ -210,5 +233,8 @@ export async function executeBulkDeleteRelations(args: any): Promise<ToolResult>
       relationId: l.relationId,
       action: l.notFound ? 'NOT FOUND' : 'DELETED',
     })),
-  });
+  };
+  return triggered.length
+    ? okWithNext({ ...output, workflowsTriggered: triggered }, [trackInstancesAction(instance_name)], true)
+    : okPretty(output);
 }

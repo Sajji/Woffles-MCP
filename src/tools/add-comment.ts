@@ -1,6 +1,7 @@
 import { okWithNext, ok } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { looksLikeMarkdown, markdownToHtml } from '../utils/markdown.js';
+import { findEventWorkflows, trackInstancesAction } from '../utils/workflows.js';
 import { clientFor } from './_context.js';
 
 export const addCommentTool = {
@@ -69,6 +70,12 @@ export async function executeAddComment(args: any): Promise<ToolResult> {
 
   const created = await client.restCallWithBody<any>('/rest/2.0/comments', 'POST', body);
 
+  // COMMENT_ADDED workflows that may have started (asset comments only; there is no preview step).
+  const triggered =
+    !parent_id && resource_type === 'Asset'
+      ? await findEventWorkflows(client, instance_name, ['COMMENT_ADDED'], { assetIds: [resource_id] })
+      : [];
+
   return okWithNext(
     {
       success: true,
@@ -78,6 +85,7 @@ export async function executeAddComment(args: any): Promise<ToolResult> {
         baseResource: created.baseResource ?? null,
         parentId: created.parent?.id ?? parent_id ?? null,
       },
+      ...(triggered.length ? { workflowsTriggered: triggered } : {}),
     },
     [
       {
@@ -87,6 +95,7 @@ export async function executeAddComment(args: any): Promise<ToolResult> {
           : { instance_name, base_resource_id: resource_id },
         why: 'View the comment thread.',
       },
+      ...(triggered.length ? [trackInstancesAction(instance_name, resource_id)] : []),
     ],
     true,
   );

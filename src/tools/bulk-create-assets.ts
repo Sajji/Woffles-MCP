@@ -2,6 +2,7 @@ import { ok, okPretty, okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { fetchApplicableAssignment } from '../utils/operating-model-cache.js';
 import { coerceAttributeValues, getAttributeTypeInfo, type AttributeTypeInfo } from '../utils/attributes.js';
+import { findEventWorkflows, trackInstancesAction, triggeredField } from '../utils/workflows.js';
 import { clientFor } from './_context.js';
 
 export const bulkCreateAssetsTool = {
@@ -153,9 +154,18 @@ export async function executeBulkCreateAssets(args: any): Promise<ToolResult> {
     c.existing ? (skip_existing ? 'SKIP (already exists)' : 'ATTEMPT (server will likely reject)') :
     c.blocked ? 'BLOCKED (fix the errors below)' : 'CREATE';
 
+  // ASSET_ADDED workflows that may start (scoped by asset type: the assets don't exist yet).
+  const creatable = prepared.filter((c) => !isSkipped(c) && !c.blocked);
+  const triggered = creatable.length
+    ? await findEventWorkflows(client, instance_name, ['ASSET_ADDED'], {
+        assetTypeIds: [...new Set(creatable.map((c) => c.input.asset_type_id as string))],
+      })
+    : [];
+
   if (!confirm) {
     return okPretty({
       mode: 'PREVIEW — no changes made',
+      ...triggeredField(triggered),
       totalRequested: assets.length,
       toCreate: prepared.filter((c) => !isSkipped(c) && !c.blocked).length,
       alreadyExist: existingCount,
@@ -275,8 +285,13 @@ export async function executeBulkCreateAssets(args: any): Promise<ToolResult> {
     output.warning = 'Assets were created but the bulk attribute POST failed. Re-issue attributes via bulk_update_asset_attributes.';
   }
 
+  if (triggered.length) output.workflowsTriggered = triggered;
+
   return okWithNext(output, [
     { tool: 'query_assets', args: { instance_name, asset_type_name: '<type>' }, why: 'Verify the new assets appear in queries.' },
     { tool: 'bulk_update_asset_attributes', args: { instance_name, attribute_type_id: '<typeId>', updates: [{ asset_id: '<newAssetId>', new_value: '<value>' }] }, why: 'Add or fix attribute values after creation.' },
+    ...(triggered.length
+      ? [trackInstancesAction(instance_name, createdById.length === 1 ? createdById[0].created?.id : undefined)]
+      : []),
   ], true);
 }

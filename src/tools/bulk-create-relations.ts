@@ -1,5 +1,6 @@
 import { ok, okPretty, okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
+import { findEventWorkflows, trackInstancesAction, triggeredField } from '../utils/workflows.js';
 import { clientFor } from './_context.js';
 
 export const bulkCreateRelationsTool = {
@@ -94,6 +95,16 @@ export async function executeBulkCreateRelations(args: any): Promise<ToolResult>
   const newOnes = classified.filter((c) => !c.existing);
   const existingOnes = classified.filter((c) => c.existing);
 
+  // RELATION_ADDED_* workflows that may start on the source or target assets.
+  const triggered = newOnes.length
+    ? await findEventWorkflows(
+        client,
+        instance_name,
+        ['RELATION_ADDED_AND_ASSET_IS_SOURCE', 'RELATION_ADDED_AND_ASSET_IS_TARGET'],
+        { assetIds: newOnes.flatMap((c) => [c.input.source_asset_id, c.input.target_asset_id]) },
+      )
+    : [];
+
   if (!confirm) {
     return okPretty({
       mode: 'PREVIEW — no changes made',
@@ -106,6 +117,7 @@ export async function executeBulkCreateRelations(args: any): Promise<ToolResult>
         relation_type_id: c.input.relation_type_id,
         action: c.duplicateInRequest ? 'SKIP (duplicate in request)' : c.existing ? 'SKIP (already exists)' : 'CREATE',
       })),
+      ...triggeredField(triggered),
       instructions: 'To apply, call again with confirm=true.',
     });
   }
@@ -152,7 +164,9 @@ export async function executeBulkCreateRelations(args: any): Promise<ToolResult>
         relationId: r?.id,
       };
     }),
+    ...(triggered.length ? { workflowsTriggered: triggered } : {}),
   }, [
     { tool: 'get_asset_relations', args: { instance_name, asset_id: '<any source_asset_id>' }, why: 'Verify the new relations appear on the source asset.' },
+    ...(triggered.length ? [trackInstancesAction(instance_name)] : []),
   ], true);
 }

@@ -11,6 +11,7 @@ import {
   type AttributeSetPlan,
   type AttributeTypeInfo,
 } from '../utils/attributes.js';
+import { findEventWorkflows, trackInstancesAction, triggeredField } from '../utils/workflows.js';
 import { clientFor } from './_context.js';
 
 /**
@@ -133,6 +134,57 @@ interface ResolvedOp {
   ownerType?: 'User' | 'UserGroup';
   /** For *_responsibility ops: existing directly-assigned responsibility ID. */
   existingResponsibilityId?: string;
+}
+
+const PROPERTY_EVENTS: Record<string, string> = {
+  name: 'ASSET_NAME_CHANGED',
+  displayName: 'ASSET_DISPLAY_NAME_CHANGED',
+  statusId: 'ASSET_STATUS_CHANGED',
+};
+
+/**
+ * Collibra workflow start events an op will cause when applied. No-op ops
+ * (already present, same value, nothing to remove) cause none.
+ */
+function eventsForOp(r: ResolvedOp): string[] {
+  if (r.error) return [];
+  switch (r.op) {
+    case 'update_attribute':
+    case 'add_attribute': {
+      const p = r.attrPlan;
+      if (!p) return [];
+      return [
+        ...(p.patch.length ? ['ASSET_ATTRIBUTE_CHANGED'] : []),
+        ...(p.post.length ? ['ASSET_ATTRIBUTE_ADDED'] : []),
+        ...(p.delete.length ? ['ASSET_ATTRIBUTE_REMOVED'] : []),
+      ];
+    }
+    case 'remove_attribute':
+      return r.existingAttributeIds?.length ? ['ASSET_ATTRIBUTE_REMOVED'] : [];
+    case 'update_property':
+      return r.current === r.proposed || !PROPERTY_EVENTS[r.raw.property] ? [] : [PROPERTY_EVENTS[r.raw.property]];
+    case 'add_relation':
+      return r.existingRelationId ? [] : ['RELATION_ADDED_AND_ASSET_IS_SOURCE', 'RELATION_ADDED_AND_ASSET_IS_TARGET'];
+    case 'remove_relation':
+      return r.existingRelationId ? ['RELATION_REMOVED_AND_ASSET_WAS_SOURCE', 'RELATION_REMOVED_AND_ASSET_WAS_TARGET'] : [];
+    case 'add_tag':
+      return r.tagAlreadyPresent ? [] : ['TAG_ASSIGN_CHANGED'];
+    case 'set_responsibility':
+      return r.existingResponsibilityId ? [] : ['ROLE_GRANTED'];
+    case 'remove_responsibility':
+      return r.existingResponsibilityId ? ['ROLE_REVOKED'] : [];
+    default:
+      return [];
+  }
+}
+
+/** Event workflows the resolved ops may start, on this asset or the related targets. */
+function workflowsForOps(client: CollibraClient, instanceName: string, assetId: string, resolved: ResolvedOp[]) {
+  const events = [...new Set(resolved.flatMap(eventsForOp))];
+  const relationTargets = resolved
+    .filter((r) => (r.op === 'add_relation' || r.op === 'remove_relation') && eventsForOp(r).length)
+    .map((r) => r.raw.target_asset_id as string);
+  return findEventWorkflows(client, instanceName, events, { assetIds: [assetId, ...relationTargets] });
 }
 
 
@@ -383,6 +435,9 @@ export async function executeEditAsset(args: any): Promise<ToolResult> {
     }),
   );
 
+  // Event-triggered workflows these changes may start (best-effort, never throws).
+  const triggered = await workflowsForOps(client, instance_name, asset_id, resolved);
+
   if (!confirm) {
     return okPretty({
       mode: 'PREVIEW — no changes made',
@@ -396,6 +451,7 @@ export async function executeEditAsset(args: any): Promise<ToolResult> {
         ...(r.notes ? { plan: r.notes } : {}),
         ...(r.error ? { error: r.error } : {}),
       })),
+      ...triggeredField(triggered),
       instructions: 'To apply, call again with confirm=true.',
     });
   }
@@ -535,8 +591,10 @@ export async function executeEditAsset(args: any): Promise<ToolResult> {
     requestedOps: operations.length,
     appliedActions: applied,
     ...(errors.length > 0 ? { errors } : {}),
+    ...(triggered.length && applied.length ? { workflowsTriggered: triggered } : {}),
   }, [
     { tool: 'get_asset_by_id', args: { instance_name, asset_id }, why: 'Verify the edited asset.' },
     { tool: 'get_asset_relations', args: { instance_name, asset_id }, why: 'Verify relation changes took effect.' },
+    ...(triggered.length && applied.length ? [trackInstancesAction(instance_name, asset_id)] : []),
   ], true);
 }

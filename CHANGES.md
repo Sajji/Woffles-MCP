@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased — Workflow triggers
+
+Collibra has two kinds of workflow: ones a user starts, and ones Collibra starts when an event happens (`startEvents`, e.g. `ASSET_STATUS_CHANGED`). The tools now tell them apart, so the AI starts the first kind directly and triggers the second through the change that causes the event.
+
+### Added
+- **`find_workflow_instances`** (read): find running or finished workflow instances by business item, definition or instance ID. Each row shows `ended`, `inError` and the open tasks, so the AI can report what happened after starting a workflow.
+- **`workflowsTriggered` on write previews.** `edit_asset`, `bulk_create_assets`, `bulk_update_asset_attributes`, `bulk_create_relations`, `bulk_delete_assets` and `bulk_delete_relations` now list the enabled event workflows a change will start, scoped to the affected assets. The applied result repeats the list and adds a `find_workflow_instances` next action. `add_comment`, which has no preview, reports it on its result. The lookup is cached for 5 minutes and never breaks a preview: if it fails, the field is left out.
+- **`collibra/workflows` skill**: how to start, trigger and follow both kinds of workflow.
+
+### Changed
+- **`find_workflow_definitions`:**
+  - each definition now has `trigger` (`user` or `event`) and `scope`, and empty fields are dropped
+  - new filters: `trigger`, `start_event`, `enabled`, and `business_item_id` + `business_item_type`, which lists the workflows that apply to an item
+  - next actions for event workflows point at the write tool that causes the event
+- **`start_workflow_instance`:** the preview now has a `status` (`ready`, `blocked` or `event_triggered`). `confirm=true` repeats the checks and starts nothing if one fails:
+  - a disabled definition is blocked
+  - items the definition isn't assigned to are blocked
+  - missing required start-form fields are blocked
+  - an event-triggered definition is refused unless `allow_event_triggered=true`; the preview names the tool that causes its events. Missing start-form fields don't hide `event_triggered`, because they only matter for a manual start.
+
+  `business_item_type` now also accepts `USER` and `GLOBAL`, and a global definition started with no items sends `businessItemType: GLOBAL`. The applied result includes each instance's open tasks.
+
+### Verified live (Sandbox, previews only)
+- 100 definitions: 13 event-triggered, 87 user-triggered.
+- `?assetId=` returns event definitions only when their assignment rules (type, domain, community, status) match. "Govern asset" (`ASSET_ATTRIBUTE_CHANGED`) is listed for New and Approved Risks, but not for an Implemented one.
+- An `edit_asset` preview of a description change on a New Risk lists "Govern asset" under `workflowsTriggered`; the same preview on a Business Term lists nothing.
+- The start preview blocks the disabled "Approval Process" and items a definition isn't assigned to.
+- Not yet verified, because each needs a real start: whether a global workflow needs `businessItemType: GLOBAL`, and whether Collibra accepts `allow_event_triggered` starts. Use `scripts/smoke-workflows.mjs --start`.
+
+### Tests
+- `test/workflows.test.ts`: trigger classification and filters, the start guardrails (no POST when blocked or refused), `find_workflow_instances` query parameters and field mapping, and `workflowsTriggered` on `edit_asset` (shown, omitted, and a failed lookup).
+
 ## Unreleased — Operating-model cache (Review plan, Phase 6)
 
 ### Fixed

@@ -1,6 +1,7 @@
 import { ok, okPretty, okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { applyAttributeSetPlans, getAttributeTypeInfo, planAttributeSet } from '../utils/attributes.js';
+import { findEventWorkflows, trackInstancesAction, triggeredField } from '../utils/workflows.js';
 import { clientFor } from './_context.js';
 
 export const bulkUpdateAssetAttributesTool = {
@@ -84,10 +85,20 @@ export async function executeBulkUpdateAssetAttributes(args: any): Promise<ToolR
       }),
     );
 
+    // ASSET_ATTRIBUTE_* workflows that may start on the assets that actually change.
+    const changing = lookups.filter((l) => l.plan.patch.length || l.plan.post.length || l.plan.delete.length);
+    const events = [
+      ...(changing.some((l) => l.plan.patch.length) ? ['ASSET_ATTRIBUTE_CHANGED'] : []),
+      ...(changing.some((l) => l.plan.post.length) ? ['ASSET_ATTRIBUTE_ADDED'] : []),
+      ...(changing.some((l) => l.plan.delete.length) ? ['ASSET_ATTRIBUTE_REMOVED'] : []),
+    ];
+    const triggered = await findEventWorkflows(client, instance_name, events, { assetIds: changing.map((l) => l.assetId) });
+
     // Preview mode
     if (!confirm) {
       return okPretty({
         mode: 'PREVIEW — no changes made',
+        ...triggeredField(triggered),
         attributeType,
         totalAssets: lookups.length,
         assetsToUpdate: lookups.filter((l) => l.plan.current.length > 0 && l.plan.action !== 'NO CHANGE').length,
@@ -131,9 +142,10 @@ export async function executeBulkUpdateAssetAttributes(args: any): Promise<ToolR
       }),
     };
 
-    return okWithNext(output, [
+    return okWithNext({ ...output, ...(triggered.length ? { workflowsTriggered: triggered } : {}) }, [
       { tool: 'get_asset_by_id', args: { instance_name, asset_id: '<any updated assetId from details>' }, why: 'Spot-check an updated asset.' },
       { tool: 'query_assets', args: { instance_name, asset_type_name: '<type>' }, why: 'Re-query the affected asset type to verify state.' },
+      ...(triggered.length ? [trackInstancesAction(instance_name, changing.length === 1 ? changing[0].assetId : undefined)] : []),
     ], true);
   } catch (error) {
     return ok({
