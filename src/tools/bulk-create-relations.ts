@@ -1,6 +1,7 @@
 import { ok, okPretty, okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { findEventWorkflows, trackInstancesAction, triggeredField } from '../utils/workflows.js';
+import { resolveRelationBetween } from '../utils/name-resolution.js';
 import { clientFor } from './_context.js';
 
 export const bulkCreateRelationsTool = {
@@ -9,6 +10,8 @@ export const bulkCreateRelationsTool = {
     'Create multiple typed relations between assets in a single POST /rest/2.0/relations/bulk call. ' +
     'Far more efficient than calling create_relation N times. ' +
     'Idempotent: existing (source, target, type) triples are detected during preview and skipped during apply. ' +
+    'Each relation names its type by relation_type_id, or by relation_role: its label read from source to target ' +
+    '(e.g. "is synonym of"); the asset types of the two assets pick the matching relation type. ' +
     'Two-step safety: ' +
     '1) Call with confirm=false (default) to PREVIEW which relations are new vs. already present. ' +
     '2) Call again with confirm=true to APPLY. ' +
@@ -29,9 +32,10 @@ export const bulkCreateRelationsTool = {
           properties: {
             source_asset_id: { type: 'string', description: 'UUID of the source asset.' },
             target_asset_id: { type: 'string', description: 'UUID of the target asset.' },
-            relation_type_id: { type: 'string', description: 'UUID of the relation type (from get_relation_types).' },
+            relation_type_id: { type: 'string', description: 'UUID of the relation type (or give relation_role).' },
+            relation_role: { type: 'string', description: 'The relation\'s role as read from source to target, instead of relation_type_id.' },
           },
-          required: ['source_asset_id', 'target_asset_id', 'relation_type_id'],
+          required: ['source_asset_id', 'target_asset_id'],
         },
       },
       confirm: {
@@ -50,13 +54,37 @@ export const bulkCreateRelationsTool = {
 };
 
 export async function executeBulkCreateRelations(args: any): Promise<ToolResult> {
-  const { instance_name, relations, confirm = false } = args;
+  const { instance_name, confirm = false } = args;
 
-  if (!Array.isArray(relations) || relations.length === 0) {
+  if (!Array.isArray(args.relations) || args.relations.length === 0) {
     return ok({ error: 'relations must be a non-empty array of relation descriptors.' });
   }
 
   const { client } = clientFor(instance_name);
+
+  // Relation roles become relation type UUIDs first; every later step works on ids.
+  const typeOfAsset = new Map<string, Promise<string | undefined>>();
+  const unresolved: { index: number; problem: string }[] = [];
+  const relations: any[] = await Promise.all(
+    args.relations.map(async (input: any, index: number) => {
+      if (input.relation_type_id) return input;
+      if (!input.relation_role) {
+        unresolved.push({ index, problem: 'relation_type_id or relation_role is required.' });
+        return input;
+      }
+      const relation = await resolveRelationBetween(client, input.relation_role, input.source_asset_id, input.target_asset_id, typeOfAsset);
+      if (!relation.ok) unresolved.push({ index, problem: relation.error });
+      return relation.ok ? { ...input, relation_type_id: relation.value.id } : input;
+    }),
+  );
+  if (unresolved.length) {
+    return ok({
+      error: true,
+      instance: instance_name,
+      message: `${unresolved.length} relation(s) name a relation type that could not be resolved. Nothing was created.`,
+      unresolved,
+    });
+  }
 
   // Group by (sourceId, typeId) so we issue at most one GET per unique pair
   const groupKey = (r: any) => `${r.source_asset_id}|${r.relation_type_id}`;

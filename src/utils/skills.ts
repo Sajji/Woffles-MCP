@@ -33,7 +33,7 @@ function packageRoot(): string {
 
 function externalSkillsDir(): string | null {
   const fromEnv = process.env.COLLIBRA_MCP_SKILLS_DIR;
-  const fromConfig = (loadConfig() as any).skillsDir as string | undefined;
+  const fromConfig = loadConfig().skillsDir;
   const dir = fromEnv || fromConfig;
   return dir ? resolve(dir) : null;
 }

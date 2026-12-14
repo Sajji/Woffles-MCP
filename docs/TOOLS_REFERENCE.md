@@ -1,6 +1,6 @@
 # Tools Reference
 
-Complete reference for the tools provided by the Collibra MCP Server: 83 advertised tools, 3 chip-compatible aliases, and 18 legacy tools that remain callable (see below).
+Complete reference for the tools provided by the Collibra MCP Server: 84 advertised tools, 3 chip-compatible aliases, and 18 legacy tools that remain callable (see below).
 
 > **Chip-compatible aliases:** `list_asset_types`, `search_asset_keyword`, and `get_asset_details` are additive aliases for `get_asset_types`, `search_assets_by_name`, and `get_asset_by_id` respectively — for interoperability with the official Collibra [`chip`](https://github.com/collibra/chip) server. They behave identically to their canonical counterparts.
 
@@ -30,7 +30,13 @@ The legacy sections further down are kept for reference.
 
 ### get_instances
 
-List the Collibra instances configured in this server's config.json. Takes no parameters.
+List the Collibra instances configured for this server. Each instance reports whether it is read-only.
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `include_capabilities` | No | `true` to also check each instance live: its Collibra version and which optional features it has (technical lineage, Semantic Blueprint, assessments, data contracts, classification, GraphQL). Default `false`, which makes no Collibra request. |
+
+A tool that needs a feature its instance lacks is refused up front with the reason (turn this off with `"capabilityChecks": false`).
 
 **Tip:** Call this first, before any other tool — every other tool requires an `instance_name` and there is no other way to discover the valid values.
 
@@ -38,13 +44,16 @@ List the Collibra instances configured in this server's config.json. Takes no pa
 
 ### get_asset_types
 
-List all asset type definitions from a Collibra instance (Data Set, Column, Table, etc.).
+List the asset types of a Collibra instance (Data Set, Column, Table, etc.) as `id` and `name`. Filters are case-insensitive partial matches and combine with AND; filtered results also carry `publicId`, `product` and `parent`.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `instance_name` | Yes | Collibra instance name from config.json |
+| `name` | No | Keep asset types whose name contains this text |
+| `public_id` | No | Keep asset types whose public ID contains this text (e.g. `BusinessTerm`) |
+| `product` | No | Keep asset types belonging to this product (e.g. `GLOSSARY`, `CATALOG`) |
 
-**Tip:** Call this first to discover asset type names and IDs before querying assets.
+**Tip:** An instance has hundreds of asset types. Filter when looking for one; call without filters only when the full list is needed.
 
 ---
 
@@ -569,7 +578,8 @@ Create a typed relationship between two assets. If a relation of the same type a
 | `instance_name` | Yes | Collibra instance name |
 | `source_asset_id` | Yes | UUID of the source asset (the "role" side of the relation type) |
 | `target_asset_id` | Yes | UUID of the target asset (the "co-role" side of the relation type) |
-| `relation_type_id` | Yes | UUID of the relation type. Use `get_relation_types` to find valid IDs. |
+| `relation_type_id` | One of the two | UUID of the relation type |
+| `relation_role` | One of the two | The relation's role as read from source to target (e.g. `is synonym of`). The asset types of the two assets pick the matching relation type; an ambiguous or inapplicable role is refused with the candidates. |
 
 **Returns:** `action` (`created` or `existing`), relation `id`, `type` (role/co-role), `source`, and `target`.
 
@@ -889,7 +899,7 @@ Create a new assessment from a template, optionally linked to a Collibra asset.
 | `asset_id` | No | UUID of the Collibra asset to link (e.g., AI Use Case). When provided, the asset's name is used as the assessment name. |
 | `name` | No | Assessment name. Required when `asset_id` is not provided. |
 | `status` | No | Initial status: `DRAFT` (default) or `SUBMITTED` |
-| `owner_id` | No | UUID of the assessment owner. Defaults to the authenticated user. |
+| `owner_id` | No | The assessment owner (UUID, username, email address or full name). Defaults to the authenticated user. |
 | `assignees` | No | Raw JSON string. Example: `[{"type":"USER","id":"uuid"},{"type":"GROUP","id":"uuid"}]` |
 | `is_visible_to_everyone` | No | `true` to make visible to all users. Default: `false` (owner + assignees only). |
 | `assessment_review_domain_id` | No | UUID of the domain where the Assessment Review asset will be created. |
@@ -929,7 +939,7 @@ Start a new revision of an existing assessment. Creates a new assessment referen
 |-----------|----------|-------------|
 | `instance_name` | Yes | Collibra instance name |
 | `assessment_id` | Yes | UUID of the assessment to retake |
-| `owner_id` | No | UUID of the owner for the new assessment. Defaults to the authenticated user. |
+| `owner_id` | No | The owner of the new assessment (UUID, username, email address or full name). Defaults to the authenticated user. |
 | `asset_id` | No | UUID of the asset to link to the new assessment. Defaults to the original's asset. |
 
 **Note:** The template's `retakePermission` policy (`All`, `Owner`, or `OwnerAndAssignees`) governs who can call this.
@@ -940,9 +950,15 @@ Start a new revision of an existing assessment. Creates a new assessment referen
 
 > **Read-Only Mode:** If `"readOnly": true` is set in `config.json`, none of the tools in this section will appear in the AI's tool list. They are hidden at the protocol level and cannot be called. Set `"readOnly": false` to enable them.
 
-All write tools use a **two-step preview/confirm** pattern:
-1. Call with `confirm=false` (default) to see current vs. proposed values
-2. Call again with `confirm=true` to apply
+Write tools that have a `confirm` parameter use a **two-step preview/confirm** pattern:
+1. Call with `confirm=false` (default) to see current vs. proposed values. The preview returns a `previewToken`.
+2. Repeat the same call with `confirm=true` and `preview_token` set to that token.
+
+The token is valid only for the tool and arguments that were previewed, and expires after 15 minutes (`previewToken.ttlSeconds`). A `confirm=true` call without it, or with changed arguments, is refused. Create tools without a `confirm` parameter (for example `create_relation`, `create_domain`, `add_comment`) apply immediately.
+
+Writes are also refused on an instance marked `"readOnly": true`, even when the server as a whole is writable.
+
+**Names instead of UUIDs:** wherever a tool takes a user, give a UUID, username, email address or full name. `edit_asset`, `bulk_create_assets`, `create_relation` and `bulk_create_relations` also accept asset type, domain, status, attribute and relation role by name. A name that is unknown, or shared by several items, fails with the candidates listed.
 
 ### update_asset_description
 
@@ -1227,7 +1243,7 @@ Pure-logic decision helper — returns the recommended write tool and rationale.
 
 ## Bulk Operations
 
-All bulk tools use the two-step **preview/confirm** pattern: call with `confirm=false` (default) to preview, then `confirm=true` to apply.
+All bulk tools use the two-step **preview/confirm** pattern: call with `confirm=false` (default) to preview, then repeat the call with `confirm=true` and `preview_token` set to the preview's `previewToken`.
 
 > **Write operation** — all bulk tools are hidden when `"readOnly": true`.
 
@@ -1238,7 +1254,7 @@ Create multiple Collibra assets in a single `POST /rest/2.0/assets/bulk` call wi
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `instance_name` | Yes | Collibra instance name |
-| `assets` | Yes | Array of assets to create. Each entry: `name` (req), `asset_type_id` (req), `domain_id` (req), `display_name`, `status_id`, `attributes` (map of type UUID → value) |
+| `assets` | Yes | Array of assets to create. Each entry: `name` (req); `asset_type_id` or `asset_type` (name or public ID); `domain_id` or `domain` (exact name); optional `display_name`; optional `status_id` or `status` (name); `attributes` (map of attribute name or type UUID → value). An unresolved name creates nothing and lists the candidates. |
 | `confirm` | No | `true` to apply, `false` to preview (default). Preview detects existing `(domain_id, name)` pairs. |
 | `skip_existing` | No | Skip assets whose `(domain_id, name)` already exists in confirm mode (default: true) |
 
@@ -1251,7 +1267,7 @@ Create multiple typed relations in a single `POST /rest/2.0/relations/bulk` call
 | Parameter | Required | Description |
 |-----------|----------|-------------|
 | `instance_name` | Yes | Collibra instance name |
-| `relations` | Yes | Array of relations to create. Each entry: `source_asset_id` (req), `target_asset_id` (req), `relation_type_id` (req) |
+| `relations` | Yes | Array of relations to create. Each entry: `source_asset_id` (req), `target_asset_id` (req), and `relation_type_id` or `relation_role` (the role read from source to target) |
 | `confirm` | No | `true` to apply, `false` to preview (default). Preview classifies each as NEW or EXISTING. |
 
 ---
@@ -1301,14 +1317,14 @@ Apply a list of typed edits to a single asset in one tool call. Attribute change
 
 | `op` | Required extra fields | Description |
 |------|-----------------------|-------------|
-| `update_attribute` | `attribute_type_id`, `value` | PATCH existing attribute; POST if not present |
-| `add_attribute` | `attribute_type_id`, `value` | Always POST a new attribute value |
-| `remove_attribute` | `attribute_type_id` | DELETE all attribute values for that type on this asset |
-| `update_property` | `property` (`name`/`displayName`/`statusId`), `value` | PATCH the asset's top-level property |
-| `add_relation` | `target_asset_id`, `relation_type_id` | Create a typed relation (idempotent) |
-| `remove_relation` | `target_asset_id`, `relation_type_id` | Delete a typed relation |
+| `update_attribute` | `attribute_type_id` or `attribute_name`, `value` | PATCH existing attribute; POST if not present |
+| `add_attribute` | `attribute_type_id` or `attribute_name`, `value` | Always POST a new attribute value |
+| `remove_attribute` | `attribute_type_id` or `attribute_name` | DELETE all attribute values for that type on this asset |
+| `update_property` | `property` (`name`/`displayName`/`statusId`/`domainId`), `value` | PATCH the asset's top-level property. For `statusId` the value may be a status UUID or name. `domainId` moves the asset to another domain; the value may be a domain UUID or exact name. |
+| `add_relation` | `target_asset_id`, `relation_type_id` or `relation_role` | Create a typed relation from this asset (idempotent) |
+| `remove_relation` | `target_asset_id`, `relation_type_id` or `relation_role` | Delete a typed relation |
 | `add_tag` | `tag` | Append a free-text tag without replacing existing tags (idempotent) |
-| `set_responsibility` | `role`, `owner` | Assign a user or group to a resource role (e.g. Steward, Owner) by username, email, or UUID (idempotent) |
+| `set_responsibility` | `role`, `owner` | Assign a user (username, email address, full name or UUID) or group (name or UUID) to a resource role such as Steward or Owner (idempotent) |
 | `remove_responsibility` | `role`, `owner` | Unassign a directly-assigned responsibility (inherited ones are not affected) |
 
 ---
@@ -1372,12 +1388,12 @@ refresh_operating_model → plan_asset_creation → validate_against_model → p
 
 ### Bulk-Create Assets from a List
 ```
-plan_write_operation (kind=create_asset, items_count=N) → bulk_create_assets (confirm=false) → bulk_create_assets (confirm=true)
+plan_write_operation (kind=create_asset, items_count=N) → bulk_create_assets (confirm=false) → bulk_create_assets (confirm=true, preview_token)
 ```
 
 ### Multi-Op Edit on a Single Asset
 ```
-plan_write_operation (kind=multi_op_one_asset) → edit_asset (confirm=false preview) → edit_asset (confirm=true)
+plan_write_operation (kind=multi_op_one_asset) → edit_asset (confirm=false preview) → edit_asset (confirm=true, preview_token)
 ```
 
 ---
@@ -1422,8 +1438,8 @@ Edit a conducted assessment via typed operations applied as a **single atomic PA
 - `set_answer` — `question_id` + `value` (TEXT/HTML/EXPRESSION/NUMBER/BOOLEAN/DATE) or `items` (ITEMS); `answer_type` required for not-yet-answered questions; optional `comments`. ASSETS/USERORGROUPS/ATTACHMENTS are not supported.
 - `set_status` — `value`: DRAFT, SUBMITTED, or OBSOLETE
 - `set_name` — `value`: the new name
-- `set_owner` — `owner_id`: user UUID
-- `set_assignees` — `assignees`: full replacement list of `{type: USER|GROUP, id}`
+- `set_owner` — `owner_id`: the new owner (UUID, username, email address or full name)
+- `set_assignees` — `assignees`: full replacement list of `{type: USER|GROUP, id}`; a USER `id` may be a UUID, username, email address or full name, a GROUP `id` must be a UUID
 - `set_visibility` — `visible`: boolean
 
 Answer edits are merged into the current content, so unedited questions keep their answers.
@@ -1462,7 +1478,7 @@ List open workflow tasks (the human to-do items generated by running workflows).
 | `instance_name` | Yes | Collibra instance name |
 | `title` | No | Filter by task title |
 | `business_item_id` | No | UUID of the related asset/domain/community |
-| `user_id` | No | Tasks assigned to / claimable by this user |
+| `user_id` | No | Tasks assigned to / claimable by this user (UUID, username, email address or full name) |
 | `limit` / `offset` | No | Pagination (default 100 / 0) |
 
 ### find_workflow_instances
@@ -1487,7 +1503,7 @@ Start a user-triggered workflow against one or more business items, or globally.
 - `blocked`: `blockers` lists why. Possible reasons: the definition is disabled, it isn't assigned to some of the items, or required start-form fields are missing (listed in `missingRequiredFields`).
 - `event_triggered`: the definition starts on events. `eventTrigger.howToTrigger` names the write tool that causes each event. A `confirm=true` call is refused unless `allow_event_triggered=true`.
 
-`confirm=true` runs the same checks and starts nothing if any fail. Starting a workflow can create tasks and send notifications to real users.
+`confirm=true`, sent with the preview's `previewToken` as `preview_token`, runs the same checks and starts nothing if any fail. Starting a workflow can create tasks and send notifications to real users.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
@@ -1524,7 +1540,7 @@ Find comments on assets/domains/communities.
 |-----------|----------|-------------|
 | `instance_name` | Yes | Collibra instance name |
 | `base_resource_id` | No | UUID of the commented resource |
-| `user_id` | No | Author UUID |
+| `user_id` | No | Author (UUID, username, email address or full name) |
 | `parent_id` | No | Comment UUID — returns its replies |
 | `root_only` | No | Only root comments |
 | `resolved` | No | Filter by resolved state |
@@ -1551,7 +1567,7 @@ The audit trail: who changed what and when.
 |-----------|----------|-------------|
 | `instance_name` | Yes | Collibra instance name |
 | `context_id` | No | UUID of the resource whose activities to fetch |
-| `performed_by_user_id` | No | Acting user UUID |
+| `performed_by_user_id` | No | Acting user (UUID, username, email address or full name) |
 | `categories` | No | e.g. `ATTRIBUTE`, `RELATION`, `STATUS`, `WORKFLOW`, `RESPONSIBILITY`, `TAGS` |
 | `resource_discriminators` | No | e.g. `Asset`, `Domain`, `Community` |
 | `start_date` / `end_date` | No | ISO 8601 date range |
@@ -1565,7 +1581,7 @@ User ratings (1–5 stars + review text) on assets, with a computed average when
 |-----------|----------|-------------|
 | `instance_name` | Yes | Collibra instance name |
 | `asset_id` | No | Asset UUID |
-| `user_id` | No | Author UUID |
+| `user_id` | No | Author (UUID, username, email address or full name) |
 | `limit` / `offset` | No | Pagination (default 100 / 0) |
 
 ### get_asset_view_stats
@@ -1669,7 +1685,7 @@ Key parameters: `external_system_id`, `external_entity_id`, `mapped_resource_id`
 
 ### find_users
 
-Resolve users by name fragment (username/first/last/email). Feeds `set_responsibility`, `set_owner`, `set_assignees`, and `performed_by_user_id`.
+Search users by name fragment (username/first/last/email), or list the members of a group. Tools that take a user already accept a username, email address or full name, so this is for when you only have part of a name.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
@@ -1690,6 +1706,104 @@ Multi-leg relations connecting 3+ assets (legs with role/co-role + attributes).
 | `asset_id` | No | Only complex relations involving this asset |
 | `type_public_ids` | No | Complex relation type public IDs |
 | `limit` / `offset` | No | Pagination (default 100 / 0) |
+
+---
+
+## User Administration
+
+Manage users, groups, roles and responsibilities through Core REST with Basic or session auth. OAuth and Collibra AI are not needed, so this works on CPSH and Collibra for Government. Wherever a tool takes a user, it accepts a username, email address, full name or UUID. Groups, roles, communities and domains are accepted by name or UUID, and assets by UUID.
+
+Users, groups and roles are **never deleted**: users and roles are disabled instead. Every write tool previews with `confirm=false`, then applies with `confirm=true` plus the preview's `previewToken`. When auditing is on, an applied change can be reverted with `undo_write` using the `undo.seq` in the result.
+
+Built-in guards on every write:
+- System groups (Everyone) and system roles (Sysadmin) are refused.
+- The service account cannot disable or offboard itself.
+- The service account cannot lose its own administration rights (by role change, responsibility removal or group removal).
+- The preview warns when the account lacks `USER_ADMINISTRATION` / `SYSTEM_ADMINISTRATION`.
+
+### get_user_access
+
+Everything one user can do: profile (enabled, activated, source), groups, global roles with the permissions they grant (direct or via a group), resource responsibilities (direct or via a group, with resource names) and the effective license type (`CONSUMER`, `AUTHOR`, `CREATOR`, … depending on the pricebook). Disabled users are found too.
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `instance_name` | Yes | Collibra instance name |
+| `user` | Yes | Username, email, full name or UUID |
+| `include_resource_responsibilities` | No | List community/domain/asset responsibilities (default true) |
+| `responsibility_limit` | No | Max listed (default 100); totals are always reported |
+
+### find_user_groups
+
+Groups by name fragment or by member (`user`), optionally with members (`include_members`, `member_limit`) and the Everyone group (`include_everyone`). `limit` / `offset` paginate.
+
+### find_roles
+
+Roles by `name` fragment, `type` (`ALL` / `GLOBAL` / `RESOURCE`), a `permission` the role grants (e.g. `USER_ADMINISTRATION`), or `holder` (user or group, including roles held through groups). Each role reports `permissionCount` and `grantsAdministration`; `include_permissions=true` lists the permissions. `list_known_permissions=true` returns the permission names this server knows (from the Core REST schema).
+
+### find_responsibilities
+
+Who holds which role where. Filters: `owner` (+ `owner_type`; for a user, their groups' responsibilities are included and marked `viaGroup` unless `include_group_responsibilities=false`), `role`, `resource_type` (`GLOBAL`, `COMMUNITY`, `DOMAIN`, `ASSET`) + `resource`. `include_inherited` defaults to true when a resource is given.
+
+### access_review
+
+Read-only instance review. `checks` (default all):
+
+| Check | Finds |
+|-------|-------|
+| `administrators` | Users with `SYSTEM_ADMINISTRATION` or `USER_ADMINISTRATION` through a global role, directly or via a group |
+| `disabled_with_responsibilities` | Disabled accounts that still own responsibilities |
+| `pending_activation` | Enabled accounts never activated |
+| `empty_groups` | Groups without members, with how many responsibilities they still hold |
+| `unused_roles` | Non-system roles nobody holds |
+| `license_summary` | Counts per license type (`CONSUMER`, `AUTHOR`, `CREATOR`, … depending on the pricebook) over enabled users, and every user above `CONSUMER`. This makes one call per user, capped by `max_users` (default 300). |
+
+Per-user last-login dates are not available through Core REST. For active and inactive counts, use `get_user_usage`.
+
+### manage_users *(write)*
+
+| Action | Parameters |
+|--------|------------|
+| `create` | `new_users`: 1–100 × `{user_name, email, first_name?, last_name?, title?, department?, language?, groups?}`. Existing usernames or emails, including disabled accounts, are refused. New internal users have no password; they set one through Collibra's activation / password-reset email. Undo disables the created users. |
+| `update` | `user` + `changes` (same profile fields). Only differing fields are sent. Undo restores the previous values. |
+| `enable` / `disable` | `users` (list). Disabling warns when the user still holds responsibilities. |
+
+### manage_user_groups *(write)*
+
+| Action | Parameters |
+|--------|------------|
+| `create` | `names`. Existing groups are skipped. Creating a group cannot be undone, because groups are never deleted. |
+| `rename` | `group` + `new_name` |
+| `add_members` / `remove_members` | `group` + `users`. Users already in or out are skipped. |
+| `set_user_groups` | `user` + `groups`: the exact memberships, shown as added/removed in the preview |
+
+### manage_roles *(write)*
+
+| Action | Parameters |
+|--------|------------|
+| `create` | `name`, `scope` (`GLOBAL` / `RESOURCE`), `permissions`, `description?`. Undo disables the role. |
+| `update` | `role` + `new_name?`, `description?`, `permissions?`. `permissions` replaces the whole set. |
+| `add_permissions` / `remove_permissions` | `role` + `permissions`. The rest of the set is kept. |
+| `enable` / `disable` | `role` |
+
+Permission names are normalized (`"asset add"` → `ASSET_ADD`). Unknown names produce a warning, and Collibra rejects names it does not have. The preview says how many responsibilities use the role, because a permission change applies to all of them at once.
+
+### manage_responsibilities *(write)*
+
+`action` `assign` or `remove`, with `assignments`: `[{role, owner, owner_type?, resource_type, resource?}]`. For `remove`, you can give `responsibility_ids` instead.
+- A global role must be assigned `GLOBAL`, and a resource role on a community, domain or asset.
+- Existing assignments are skipped.
+- Bulk endpoints are used (500 per call).
+- The preview shows the current license of affected users, and the result lists any license changes.
+
+### user_lifecycle *(write)*
+
+| Action | What it does |
+|--------|--------------|
+| `onboard` | Create `new_user` (or take an existing `user`), add `groups`, `global_roles` and `responsibilities` (`[{role, resource_type, resource}]`) in one plan |
+| `clone_access` | Give `target_user` the groups, global roles and resource responsibilities `source_user` holds directly. `include` limits what is copied. |
+| `offboard` | Hand the user's resource responsibilities to `transfer_to` (user or group) first, then remove them and the global roles (`remove_global_roles`), remove all group memberships (`remove_from_groups`) and disable (`disable`). Without `transfer_to`, resource responsibilities stay unless `remove_resource_responsibilities=true`. |
+
+If the hand-over fails, the user's resource responsibilities are not removed. `undo_write` reverses the applied plan in reverse order.
 
 ---
 
@@ -1759,9 +1873,9 @@ Revert an earlier applied write by its audit `seq`. It restores asset name, disp
 - `bulk_update_asset_attributes`
 - `edit_asset`
 
-It also deletes assets created by `create_asset`, `add_business_term` and `bulk_create_assets`.
+It also deletes assets created by `create_asset`, `add_business_term` and `bulk_create_assets`, and reverses user administration changes from `manage_users`, `manage_user_groups`, `manage_roles`, `manage_responsibilities` and `user_lifecycle` by replaying the inverse REST calls recorded with the write. Created users and roles are disabled, not deleted. If one recorded call fails, the later ones are skipped and reported, so an offboard hand-over is never removed before the original owner is back.
 
-Not reverted: relations, tags, responsibilities, deletions, workflows, assessments and operating-model changes. The restore is diffed against the current state, so later edits to the same attributes are overwritten. Two-step: `confirm=false` (default) previews the exact actions; `confirm=true` applies them. An entry can only be undone once.
+Not reverted: relations, tags, `edit_asset` responsibilities, deletions, workflows, assessments, group creation and operating-model changes. The restore is diffed against the current state, so later edits to the same attributes are overwritten. Two-step: `confirm=false` (default) previews the exact actions; `confirm=true` with the preview's `previewToken` as `preview_token` applies them. An entry can only be undone once.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
@@ -1773,6 +1887,6 @@ Not reverted: relations, tags, responsibilities, deletions, workflows, assessmen
 ## Transports & Server Options
 
 - **stdio** (default) — standard MCP stdio transport.
-- **Streamable HTTP** — start with `--http[=port]`, `COLLIBRA_MCP_HTTP_PORT`, or `"http": {"enabled": true, "port": 3399}` in config.json. Stateless (one server per request), binds to `127.0.0.1` only. Requests use the server-configured credentials — do not expose beyond the local machine.
+- **Streamable HTTP** — start with `--http[=port]`, `COLLIBRA_MCP_HTTP_PORT`, or `"http": {"enabled": true, "port": 3399}` in config.json. Stateless (one server per request), binds to `127.0.0.1` by default and uses the server-configured credentials. To share one server across users (per-caller credentials via `"auth": "passthrough"`, bearer token, TLS), see [DEPLOYMENT.md](DEPLOYMENT.md).
 - **`validateOutput: true`** — warn-only ajv validation of every tool's `structuredContent` against its `outputSchema` (logged to stderr).
 - **Markdown→HTML** — write tools (`create_asset`, `bulk_create_assets`, `add_business_term`, `edit_asset`, `add_comment`) automatically convert Markdown values targeting RICH_TEXT attributes into HTML.

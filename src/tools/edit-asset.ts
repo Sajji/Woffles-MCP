@@ -2,7 +2,6 @@ import { ok, okPretty, okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { CollibraClient, isNotFound } from '../utils/collibra-client.js';
 import { findRelation } from '../utils/relations.js';
-import { pickExact } from '../utils/resolve.js';
 import { isUuid } from '../utils/validation.js';
 import {
   coerceAttributeValues,
@@ -12,6 +11,9 @@ import {
   type AttributeTypeInfo,
 } from '../utils/attributes.js';
 import { findEventWorkflows, trackInstancesAction, triggeredField } from '../utils/workflows.js';
+import { fetchApplicableAssignment, type AssetTypeAssignments } from '../utils/operating-model-cache.js';
+import { resolveAttributeType, resolveDomain, resolveRelationType, resolveStatus } from '../utils/name-resolution.js';
+import { resolveOwner, resolveRole } from '../utils/principals.js';
 import { clientFor } from './_context.js';
 
 /**
@@ -22,7 +24,7 @@ import { clientFor } from './_context.js';
  *   - { op: 'update_attribute', attribute_type_id, value }     // PATCH if present, else POST
  *   - { op: 'add_attribute',    attribute_type_id, value }     // POST (always)
  *   - { op: 'remove_attribute', attribute_type_id }            // DELETE all matching attribute IDs
- *   - { op: 'update_property',  property: 'name'|'displayName'|'statusId', value }
+ *   - { op: 'update_property',  property: 'name'|'displayName'|'statusId'|'domainId', value }  // domainId moves the asset
  *   - { op: 'add_relation',     target_asset_id, relation_type_id }     // idempotent
  *   - { op: 'remove_relation',  target_asset_id, relation_type_id }
  *   - { op: 'add_tag',          tag }                          // append a free-text tag (idempotent)
@@ -44,8 +46,11 @@ export const editAssetTool = {
     'Internally batches attribute changes via /attributes/bulk and relation changes via /relations/bulk — ' +
     'one tool call replaces what would otherwise be many single-purpose calls (attribute updates, create_relation, …). ' +
     'add_tag appends a free-text tag without replacing existing ones. set_responsibility/remove_responsibility assign or ' +
-    'unassign a user or group to a resource role (e.g. Steward, Owner) by username, email, or UUID; remove only affects ' +
-    'directly-assigned responsibilities, not inherited ones. ' +
+    'unassign a user or group to a resource role (e.g. Steward, Owner); the user can be a username, email address, full ' +
+    'name ("Jane Smith") or UUID; remove only affects directly-assigned responsibilities, not inherited ones. ' +
+    'update_property with property domainId moves the asset to another domain. ' +
+    'Names work in place of UUIDs: attribute_name for attributes, relation_role for relations, and a status or domain name as the ' +
+    'value of a statusId or domainId change. A name that is unknown or ambiguous fails that operation and lists the candidates. ' +
     'Two-step safety: ' +
     '1) Call with confirm=false (default) to PREVIEW every resolved op (current vs. proposed value). ' +
     '2) Call with confirm=true to APPLY all ops as a single batch. ' +
@@ -66,18 +71,20 @@ export const editAssetTool = {
               type: 'string',
               enum: ['update_attribute', 'add_attribute', 'remove_attribute', 'update_property', 'add_relation', 'remove_relation', 'add_tag', 'set_responsibility', 'remove_responsibility'],
             },
-            attribute_type_id: { type: 'string', description: 'For *_attribute ops: UUID of the attribute type.' },
-            value: { type: 'string', description: 'For attribute and update_property ops: the value to set.' },
+            attribute_type_id: { type: 'string', description: 'For *_attribute ops: UUID of the attribute type (or give attribute_name).' },
+            attribute_name: { type: 'string', description: 'For *_attribute ops: name of the attribute (e.g. "Definition"), instead of attribute_type_id.' },
+            value: { type: 'string', description: 'For attribute and update_property ops: the value to set. For property statusId, a status UUID or name (e.g. "Accepted"); for domainId, the target domain UUID or exact name.' },
             property: {
               type: 'string',
-              enum: ['name', 'displayName', 'statusId'],
-              description: 'For update_property: which top-level asset property to change.',
+              enum: ['name', 'displayName', 'statusId', 'domainId'],
+              description: 'For update_property: which top-level asset property to change. domainId moves the asset to another domain.',
             },
             target_asset_id: { type: 'string', description: 'For *_relation ops: UUID of the other asset.' },
-            relation_type_id: { type: 'string', description: 'For *_relation ops: UUID of the relation type.' },
+            relation_type_id: { type: 'string', description: 'For *_relation ops: UUID of the relation type (or give relation_role).' },
+            relation_role: { type: 'string', description: 'For *_relation ops: the relation\'s role as read from this asset to the target (e.g. "is synonym of"), instead of relation_type_id.' },
             tag: { type: 'string', description: 'For add_tag: the free-text tag name to append.' },
             role: { type: 'string', description: 'For *_responsibility ops: resource role name (e.g. Steward, Owner) or its UUID.' },
-            owner: { type: 'string', description: 'For *_responsibility ops: the user (username or email) or user group to assign, or its UUID.' },
+            owner: { type: 'string', description: 'For *_responsibility ops: the user (username, email address, full name or UUID) or user group (name or UUID).' },
           },
           required: ['op'],
         },
@@ -188,83 +195,49 @@ function workflowsForOps(client: CollibraClient, instanceName: string, assetId: 
 }
 
 
-type Resolved<T> = { ok: true; value: T } | { ok: false; error: string };
-
 /**
- * Resolve a resource role by UUID or by exact (case-insensitive) name.
- * Never guesses: a partial-name hit or several exact hits is an error.
+ * Fill in the UUIDs for anything an operation gave by name: an attribute, a
+ * status, or a relation role. Returns the operation with ids set, or the
+ * reason a name could not be resolved.
  */
-async function resolveRoleId(
+async function resolveOpNames(
   client: CollibraClient,
-  role: string,
-): Promise<Resolved<{ id: string; name: string }>> {
-  if (isUuid(role.trim())) {
+  asset: any,
+  op: any,
+  assignment: () => Promise<AssetTypeAssignments | null>,
+): Promise<{ raw: any } | { error: string }> {
+  const raw = { ...op };
+  if (/_attribute$/.test(raw.op) && !raw.attribute_type_id && raw.attribute_name) {
+    const attribute = await resolveAttributeType(client, raw.attribute_name, await assignment());
+    if (!attribute.ok) return { error: attribute.error };
+    raw.attribute_type_id = attribute.value.id;
+  }
+  if (raw.op === 'update_property' && raw.property === 'statusId' && typeof raw.value === 'string' && !isUuid(raw.value)) {
+    const status = await resolveStatus(client, raw.value, (await assignment())?.eligibleStatuses);
+    if (!status.ok) return { error: status.error };
+    raw.status_name = status.value.name;
+    raw.value = status.value.id;
+  }
+  if (raw.op === 'update_property' && raw.property === 'domainId' && typeof raw.value === 'string' && !isUuid(raw.value)) {
+    const domain = await resolveDomain(client, raw.value);
+    if (!domain.ok) return { error: domain.error };
+    raw.domain_name = domain.value.name;
+    raw.value = domain.value.id;
+  }
+  if (/_relation$/.test(raw.op) && !raw.relation_type_id && raw.relation_role) {
+    if (!isUuid(raw.target_asset_id)) return { error: 'target_asset_id must be the UUID of the other asset.' };
+    let target: any;
     try {
-      const r = await client.restCall<any>(`/rest/2.0/roles/${encodeURIComponent(role.trim())}`);
-      return { ok: true, value: { id: r.id, name: r.name } };
+      target = await client.restCall<any>(`/rest/2.0/assets/${encodeURIComponent(raw.target_asset_id)}`);
     } catch (err) {
-      if (isNotFound(err)) return { ok: false, error: `Role with UUID "${role}" not found.` };
+      if (isNotFound(err)) return { error: `Target asset "${raw.target_asset_id}" not found.` };
       throw err;
     }
+    const relation = await resolveRelationType(client, raw.relation_role, { sourceTypeId: asset.type?.id, targetTypeId: target.type?.id });
+    if (!relation.ok) return { error: relation.error };
+    raw.relation_type_id = relation.value.id;
   }
-  const params = new URLSearchParams({ name: role, limit: '100' });
-  const resp = await client.restCall<any>(`/rest/2.0/roles?${params.toString()}`);
-  const pick = pickExact<any>(resp.results || [], role, (x) => [x.name], (x) => x.name, 'role');
-  return pick.ok ? { ok: true, value: { id: pick.match.id, name: pick.match.name } } : { ok: false, error: pick.message };
-}
-
-/**
- * Resolve an owner (user or group) by UUID, or by exact username / email /
- * group name. Users are tried before groups. Never guesses on partial matches.
- */
-async function resolveOwnerId(
-  client: CollibraClient,
-  owner: string,
-): Promise<Resolved<{ id: string; type: 'User' | 'UserGroup'; label: string }>> {
-  if (isUuid(owner.trim())) {
-    const id = encodeURIComponent(owner.trim());
-    try {
-      const u = await client.restCall<any>(`/rest/2.0/users/${id}`);
-      return { ok: true, value: { id: u.id, type: 'User', label: u.userName } };
-    } catch (err) {
-      if (!isNotFound(err)) throw err;
-    }
-    try {
-      const g = await client.restCall<any>(`/rest/2.0/userGroups/${id}`);
-      return { ok: true, value: { id: g.id, type: 'UserGroup', label: g.name } };
-    } catch (err) {
-      if (!isNotFound(err)) throw err;
-    }
-    return { ok: false, error: `No user or user group with UUID "${owner}".` };
-  }
-
-  const userResp = await client.restCall<any>(
-    `/rest/2.0/users?${new URLSearchParams({ name: owner, limit: '25' }).toString()}`,
-  );
-  const users = pickExact<any>(
-    userResp.results || [],
-    owner,
-    (x) => [x.userName, x.emailAddress],
-    (x) => `${x.userName}${x.emailAddress ? ` <${x.emailAddress}>` : ''}`,
-    'user',
-  );
-  if (users.ok) return { ok: true, value: { id: users.match.id, type: 'User', label: users.match.userName } };
-  if (users.reason === 'ambiguous') return { ok: false, error: users.message };
-
-  const groupResp = await client.restCall<any>(
-    `/rest/2.0/userGroups?${new URLSearchParams({ name: owner, limit: '25' }).toString()}`,
-  );
-  const groups = pickExact<any>(groupResp.results || [], owner, (x) => [x.name], (x) => x.name, 'user group');
-  if (groups.ok) return { ok: true, value: { id: groups.match.id, type: 'UserGroup', label: groups.match.name } };
-  if (groups.reason === 'ambiguous') return { ok: false, error: groups.message };
-
-  const similar = [...users.candidates, ...groups.candidates].slice(0, 10);
-  return {
-    ok: false,
-    error:
-      `No user (username/email) or user group named exactly "${owner}".` +
-      (similar.length ? ` Similar: ${similar.join(', ')}. Use the exact name or the UUID.` : ''),
-  };
+  return { raw };
 }
 
 export async function executeEditAsset(args: any): Promise<ToolResult> {
@@ -283,15 +256,23 @@ export async function executeEditAsset(args: any): Promise<ToolResult> {
   // Fetch the asset once
   const asset = await client.restCall<any>(assetPath);
 
+  // Names resolve against the assignment that governs this asset; fetched once, and only when an op uses a name.
+  let assignmentLookup: Promise<AssetTypeAssignments | null> | undefined;
+  const assignment = () =>
+    (assignmentLookup ??= fetchApplicableAssignment(instance_name, asset.type?.id, asset.domain?.id).catch(() => null));
+
   // Resolve all ops up front: figure out current state, distinguish PATCH vs POST etc.
   const resolved: ResolvedOp[] = await Promise.all(
-    operations.map(async (raw: any): Promise<ResolvedOp> => {
+    operations.map(async (input: any): Promise<ResolvedOp> => {
+      const named = await resolveOpNames(client, asset, input, assignment);
+      if ('error' in named) return { op: input.op, raw: input, error: named.error };
+      const raw = named.raw;
       switch (raw.op) {
         case 'update_attribute':
         case 'add_attribute':
         case 'remove_attribute': {
           if (!raw.attribute_type_id) {
-            return { op: raw.op, raw, error: 'attribute_type_id is required.' };
+            return { op: raw.op, raw, error: 'attribute_type_id or attribute_name is required.' };
           }
           if (raw.op === 'remove_attribute') {
             const existing = await client.restPaginate<any>('/rest/2.0/attributes', {
@@ -347,13 +328,14 @@ export async function executeEditAsset(args: any): Promise<ToolResult> {
           const current =
             raw.property === 'name' ? asset.name :
             raw.property === 'displayName' ? asset.displayName :
-            raw.property === 'statusId' ? asset.status?.id : undefined;
+            raw.property === 'statusId' ? asset.status?.id :
+            raw.property === 'domainId' ? asset.domain?.id : undefined;
           return { op: raw.op, raw, current, proposed: raw.value };
         }
         case 'add_relation':
         case 'remove_relation': {
           if (!raw.target_asset_id || !raw.relation_type_id) {
-            return { op: raw.op, raw, error: 'target_asset_id and relation_type_id are required.' };
+            return { op: raw.op, raw, error: 'target_asset_id and either relation_type_id or relation_role are required.' };
           }
           if (!isUuid(raw.target_asset_id) || !isUuid(raw.relation_type_id)) {
             return { op: raw.op, raw, error: 'target_asset_id and relation_type_id must be UUIDs.' };
@@ -399,9 +381,9 @@ export async function executeEditAsset(args: any): Promise<ToolResult> {
           if (!raw.role || !raw.owner) {
             return { op: raw.op, raw, error: 'role and owner are required.' };
           }
-          const roleLookup = await resolveRoleId(client, raw.role);
+          const roleLookup = await resolveRole(client, raw.role);
           if (!roleLookup.ok) return { op: raw.op, raw, error: roleLookup.error };
-          const ownerLookup = await resolveOwnerId(client, raw.owner);
+          const ownerLookup = await resolveOwner(client, raw.owner);
           if (!ownerLookup.ok) return { op: raw.op, raw, error: ownerLookup.error };
           const roleRes = roleLookup.value;
           const ownerRes = ownerLookup.value;

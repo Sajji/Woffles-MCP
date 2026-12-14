@@ -2,6 +2,7 @@ import { okPretty, okWithNext, ok } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { CollibraClient } from '../utils/collibra-client.js';
 import { clientFor } from './_context.js';
+import { resolveUser } from '../utils/name-resolution.js';
 import { ASSESSMENTS_BASE } from '../utils/assessments.js';
 
 /**
@@ -18,7 +19,7 @@ export const editAssessmentTool = {
     'Supported ops: ' +
     'set_answer (answer a question by question_id: TEXT/HTML/EXPRESSION/NUMBER/BOOLEAN/DATE via value, or ITEMS via items; ' +
     'supply answer_type for a not-yet-answered question — an already-answered question\'s type is inferred), ' +
-    'set_status (DRAFT, SUBMITTED, OBSOLETE), set_name, set_owner (user UUID), ' +
+    'set_status (DRAFT, SUBMITTED, OBSOLETE), set_name, set_owner (user UUID, username, email address or full name), ' +
     'set_assignees (replace the assignee list), set_visibility (visible to everyone true/false), set_review_domain (domain of the Assessment Review asset). ' +
     'ASSETS/USERORGROUPS/ATTACHMENTS answer types are not supported. ' +
     'Answer edits are merged into the current content, so unedited questions keep their answers. ' +
@@ -59,7 +60,7 @@ export const editAssessmentTool = {
               description: 'For set_answer: required when the question has no existing answer to infer the type from.',
             },
             comments: { type: 'string', description: 'For set_answer: optional comment to attach to the answer.' },
-            owner_id: { type: 'string', description: 'For set_owner: UUID of the new owner user.' },
+            owner_id: { type: 'string', description: 'For set_owner: the new owner (UUID, username, email address or full name).' },
             assignees: {
               type: 'array',
               description: 'For set_assignees: full replacement list of assignees.',
@@ -67,7 +68,7 @@ export const editAssessmentTool = {
                 type: 'object',
                 properties: {
                   type: { type: 'string', enum: ['USER', 'GROUP'] },
-                  id: { type: 'string' },
+                  id: { type: 'string', description: 'A user (UUID, username, email address or full name), or a group UUID.' },
                 },
                 required: ['type', 'id'],
               },
@@ -236,13 +237,18 @@ export async function executeEditAssessment(args: any): Promise<ToolResult> {
           break;
         }
         case 'set_owner': {
-          const ownerId = raw.owner_id ?? raw.value;
-          if (!ownerId) {
-            resolvedOps.push({ op: raw.op, raw, error: 'set_owner requires owner_id (user UUID).' });
+          const ownerRef = raw.owner_id ?? raw.value;
+          if (!ownerRef) {
+            resolvedOps.push({ op: raw.op, raw, error: 'set_owner requires owner_id: a user UUID, username, email address or full name.' });
             break;
           }
-          body.owner = { id: ownerId };
-          resolvedOps.push({ op: raw.op, current: assessment.owner ?? null, proposed: { id: ownerId } });
+          const owner = await resolveUser(client, String(ownerRef));
+          if (!owner.ok) {
+            resolvedOps.push({ op: raw.op, raw, error: owner.error });
+            break;
+          }
+          body.owner = { id: owner.value.id };
+          resolvedOps.push({ op: raw.op, current: assessment.owner ?? null, proposed: { id: owner.value.id } });
           break;
         }
         case 'set_assignees': {
@@ -250,8 +256,24 @@ export async function executeEditAssessment(args: any): Promise<ToolResult> {
             resolvedOps.push({ op: raw.op, raw, error: 'set_assignees requires an assignees array of {type, id}.' });
             break;
           }
-          body.assignees = raw.assignees;
-          resolvedOps.push({ op: raw.op, current: assessment.assignees ?? [], proposed: raw.assignees });
+          // USER assignees may be given by username, email address or full name; groups stay UUIDs.
+          const assignees: { type: string; id: string }[] = [];
+          const problems: string[] = [];
+          for (const assignee of raw.assignees) {
+            if (assignee?.type !== 'USER') {
+              assignees.push(assignee);
+              continue;
+            }
+            const user = await resolveUser(client, String(assignee.id));
+            if (user.ok) assignees.push({ type: 'USER', id: user.value.id });
+            else problems.push(user.error);
+          }
+          if (problems.length) {
+            resolvedOps.push({ op: raw.op, raw, error: problems.join(' ') });
+            break;
+          }
+          body.assignees = assignees;
+          resolvedOps.push({ op: raw.op, current: assessment.assignees ?? [], proposed: assignees });
           break;
         }
         case 'set_visibility': {

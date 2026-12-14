@@ -1,6 +1,7 @@
 import { okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { clientFor } from './_context.js';
+import { userIdFor } from '../utils/name-resolution.js';
 import { ASSESSMENTS_BASE, parseJsonArg } from '../utils/assessments.js';
 
 export const createAssessmentTool = {
@@ -41,7 +42,7 @@ export const createAssessmentTool = {
       },
       owner_id: {
         type: 'string',
-        description: 'Optional: UUID of the Collibra user to set as the assessment owner. Defaults to the authenticated user.',
+        description: 'Optional: The Collibra user to set as the assessment owner (UUID, username, email address or full name). Defaults to the authenticated user.',
       },
       assignees: {
         type: 'string',
@@ -93,7 +94,7 @@ export async function executeCreateAssessment(args: any): Promise<ToolResult> {
   if (asset_id) body.asset = { id: asset_id };
   if (name) body.name = name;
   if (status) body.status = status;
-  if (owner_id) body.owner = { id: owner_id };
+  if (owner_id) body.owner = { id: await userIdFor(client, owner_id) };
   if (is_visible_to_everyone !== undefined) body.isVisibleToEveryone = is_visible_to_everyone;
   if (assessment_review_domain_id) body.assessmentReviewDomain = { id: assessment_review_domain_id };
 

@@ -1,0 +1,79 @@
+{
+  "manifest_version": "0.3",
+  "name": "woffles-collibra-mcp",
+  "display_name": "Collibra (Woffles MCP)",
+  "version": "0.0.0",
+  "description": "Search, read and optionally edit your Collibra catalog, signing in with a Collibra username and password. No OAuth needed.",
+  "long_description": "Connects Claude to one Collibra instance using a Collibra username and password, so it works with Collibra Platform Self-Hosted and Collibra for Government, where OAuth is not available.\n\nRead-only by default. Turn read-only off to allow edits; every edit is previewed first and applied only with the token from that preview.\n\nFor several instances, a custom configuration file or a shared server, see the project documentation.",
+  "author": {
+    "name": "Woffles"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Sajji/Woffles-MCP.git"
+  },
+  "license": "MIT",
+  "keywords": ["collibra", "data governance", "data catalog", "metadata"],
+  "server": {
+    "type": "node",
+    "entry_point": "dist/index.js",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/dist/index.js"],
+      "env": {
+        "COLLIBRA_MCP_API_URL": "${user_config.collibra_url}",
+        "COLLIBRA_MCP_API_USR": "${user_config.username}",
+        "COLLIBRA_MCP_API_PWD": "${user_config.password}",
+        "COLLIBRA_MCP_READ_ONLY": "${user_config.read_only}",
+        "COLLIBRA_MCP_API_CA_FILE": "${user_config.ca_file}",
+        "COLLIBRA_MCP_API_PROXY": "${user_config.proxy}"
+      }
+    }
+  },
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "node": ">=20.18.1"
+    }
+  },
+  "user_config": {
+    "collibra_url": {
+      "type": "string",
+      "title": "Collibra URL",
+      "description": "The address you use to open Collibra, for example https://your-instance.collibra.com",
+      "required": true
+    },
+    "username": {
+      "type": "string",
+      "title": "Username",
+      "description": "Your Collibra username. Everything Claude does in Collibra is done as this user, with this user's permissions.",
+      "required": true
+    },
+    "password": {
+      "type": "string",
+      "title": "Password",
+      "description": "Your Collibra password. Stored by Claude in your operating system's secure storage.",
+      "sensitive": true,
+      "required": true
+    },
+    "read_only": {
+      "type": "boolean",
+      "title": "Read-only",
+      "description": "When on, Claude can search and read but cannot change anything in Collibra.",
+      "default": true
+    },
+    "ca_file": {
+      "type": "file",
+      "title": "Certificate authority file (optional)",
+      "description": "A PEM file to trust when your Collibra uses an agency or self-signed certificate authority.",
+      "required": false
+    },
+    "proxy": {
+      "type": "string",
+      "title": "Proxy (optional)",
+      "description": "HTTP proxy to reach Collibra through, for example http://proxy.agency.example:8080",
+      "required": false
+    }
+  }
+}

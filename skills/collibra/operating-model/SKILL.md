@@ -16,7 +16,7 @@ Plan and validate any Collibra structural work (creating assets, relations, or t
 4. **`describe_asset_type`** — full schema for the chosen type: assignable attributes (required vs optional), relation types, eligible statuses.
 5. **`prepare_create_asset`** — resolves type + domain, checks for duplicates, and returns the required attributes, eligible statuses and a ready-to-fill `bulk_create_assets` call.
 6. **`validate_against_model`** — pre-flight the proposed write; fix violations before touching the API.
-7. Execute with **`bulk_create_assets`** (one or many assets) / **`create_relation`** / **`bulk_create_relations`** (all preview/confirm).
+7. Execute with **`bulk_create_assets`** (one or many assets) / **`create_relation`** / **`bulk_create_relations`**. Tools with a `confirm` flag preview first; applying needs the preview's `previewToken` sent back as `preview_token`.
 8. **`find_traversal_path`** — when you must navigate between asset types (e.g. Table → Business Term), get the relation chain instead of brute-forcing `get_asset_relations`.
 
 ## Rules

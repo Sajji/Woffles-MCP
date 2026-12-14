@@ -24,8 +24,9 @@ export const listDataContractTool = {
       },
       limit: {
         type: 'number',
-        description: 'Optional: Maximum number of results to return (default: 100, max: 500)',
+        description: 'Optional: Maximum number of results to return (default: 100)',
         default: 100,
+        maximum: 500,
       },
     },
     required: ['instance_name'],

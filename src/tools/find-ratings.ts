@@ -1,6 +1,7 @@
 import { withEnvelope } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { clientFor } from './_context.js';
+import { userIdFor } from '../utils/name-resolution.js';
 
 export const findRatingsTool = {
   name: 'find_ratings',
@@ -21,7 +22,7 @@ export const findRatingsTool = {
       },
       user_id: {
         type: 'string',
-        description: 'Optional: UUID of the rating author.',
+        description: 'Optional: The rating author (UUID, username, email address or full name).',
       },
       limit: {
         type: 'number',
@@ -50,7 +51,7 @@ export async function executeFindRatings(args: any): Promise<ToolResult> {
 
   const qp = new URLSearchParams({ limit: String(Math.min(limit, 1000)), offset: String(offset) });
   if (asset_id) qp.set('assetId', asset_id);
-  if (user_id) qp.set('userId', user_id);
+  if (user_id) qp.set('userId', await userIdFor(client, user_id));
 
   const resp = await client.restCall<any>(`/rest/2.0/ratings?${qp.toString()}`);
   const results: any[] = resp.results || [];

@@ -54,6 +54,11 @@ export const WRITE_TOOL_HINTS: Record<string, WriteHints> = {
   add_comment: { destructive: false, idempotent: false },
   add_mapping: { destructive: false, idempotent: true },
   remove_mapping: { destructive: true, idempotent: true },
+  manage_users: { destructive: true, idempotent: false },
+  manage_user_groups: { destructive: true, idempotent: false },
+  manage_roles: { destructive: true, idempotent: false },
+  manage_responsibilities: { destructive: true, idempotent: true },
+  user_lifecycle: { destructive: true, idempotent: false },
   undo_write: { destructive: true, idempotent: false },
 };
 

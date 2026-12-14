@@ -1,0 +1,21 @@
+{
+  "$schema": "../config.schema.json",
+  "instances": [
+    {
+      "name": "Production",
+      "baseUrl": "https://collibra.agency.example",
+      "readOnly": true,
+      "tls": { "caFile": "/config/agency-root-ca.pem" }
+    }
+  ],
+  "http": {
+    "enabled": true,
+    "host": "0.0.0.0",
+    "port": 3399,
+    "auth": "passthrough",
+    "tlsTerminatedByProxy": true,
+    "allowedHosts": ["mcp.agency.example"]
+  },
+  "previewToken": { "secret": "${env:WOFFLES_PREVIEW_SECRET}" },
+  "audit": { "enabled": true, "logReads": true, "path": "/var/lib/woffles-mcp/audit.jsonl" }
+}

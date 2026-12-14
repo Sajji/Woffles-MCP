@@ -42,6 +42,8 @@ export interface AuditEntry {
   before?: AssetSnapshot[];
   /** IDs of assets created by the call (enables undo). */
   createdAssetIds?: string[];
+  /** REST calls that reverse the write, in the order to apply them (enables undo). */
+  inverseOps?: InverseOp[];
   /** For kind 'undo': the seq of the entry that was reverted. */
   undoes?: number;
   prevHash: string;
@@ -57,6 +59,14 @@ export interface AssetSnapshot {
   domainId: string | null;
   attributes: { typeId: string; value: unknown }[];
   error?: string;
+}
+
+/** One Core REST call that reverses part of a write (user, group, role and responsibility tools). */
+export interface InverseOp {
+  method: 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  path: string;
+  body?: unknown;
+  description: string;
 }
 
 export function hashEntry(prevHash: string, body: Omit<AuditEntry, 'hash'>): string {

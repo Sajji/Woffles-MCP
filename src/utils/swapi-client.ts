@@ -1,5 +1,3 @@
-import fetch from 'node-fetch';
-
 /** Star Wars API resource types that can be searched by name/title. */
 export type SwapiResource =
   | 'people'

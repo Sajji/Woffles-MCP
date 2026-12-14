@@ -65,8 +65,9 @@ export const searchCatalogColumnsTool = {
       },
       limit: {
         type: 'number',
-        description: 'Max results per page (default: 50, max: 500).',
+        description: 'Max results per page (default: 50).',
         default: 50,
+        maximum: 500,
       },
       offset: {
         type: 'number',

@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **Node.js** 18 or higher (`node --version` to check)
+- **Node.js** 20.18.1 or higher (`node --version` to check)
 - Access to one or more Collibra instances
 - Valid Collibra credentials (username + password)
 
@@ -97,7 +97,7 @@ Add the following (replace paths with your actual absolute paths):
 }
 ```
 
-Restart Claude Desktop. You should see the Collibra tools available — **66 read-only tools** when `"readOnly": true`, or all **97 tools** when `"readOnly": false` (plus 3 chip-compatible aliases).
+Restart Claude Desktop. You should see the Collibra tools available — **59 tools** when `"readOnly": true`, or **84 tools** when `"readOnly": false` (plus 3 chip-compatible aliases in both cases).
 
 ### VS Code (GitHub Copilot)
 
@@ -107,11 +107,33 @@ In your VS Code MCP settings, add the server with the same `command`, `args`, an
 
 Any client that supports the MCP stdio transport can use this server. Point it at `node dist/index.js` and set the `COLLIBRA_CONFIG_PATH` environment variable.
 
+### Claude Desktop Extension (One Click)
+
+Instead of editing the Claude Desktop config by hand, build an extension bundle:
+
+```bash
+npm run pack:mcpb
+```
+
+Open `build/woffles-collibra-<version>.mcpb` in Claude Desktop. It asks for your Collibra URL, username and password (kept in your operating system's secure storage) and whether to stay read-only. The extension connects to one instance; for several, use `config.json` as described above.
+
+### Configure Without a File
+
+For one instance, environment variables are enough: `COLLIBRA_MCP_API_URL`, `COLLIBRA_MCP_API_USR` and `COLLIBRA_MCP_API_PWD`. The server is read-only unless `COLLIBRA_MCP_READ_ONLY=false`. A configuration file, when one is found, always takes precedence. See the README for the full list.
+
+### One Shared Server
+
+To run a single server that several people use, each signing in with their own Collibra account, see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
 ## Troubleshooting
 
 | Problem | Solution |
 |---------|----------|
-| "Configuration file not found" | Make sure `config.json` exists, or set `COLLIBRA_CONFIG_PATH` |
+| "Configuration file not found" | Make sure `config.json` exists in the working directory or your user configuration directory, set `COLLIBRA_CONFIG_PATH`, or configure one instance with `COLLIBRA_MCP_API_URL`, `COLLIBRA_MCP_API_USR` and `COLLIBRA_MCP_API_PWD` |
+| "was not applied: confirm=true requires a preview_token" | Call the tool with `confirm=false` first, then repeat the same call with `confirm=true` and `preview_token` set to the `previewToken` from that preview |
+| "needs technical lineage, which is not available on instance …" | The instance lacks that feature. `get_instances` with `include_capabilities=true` shows what each instance supports. |
+| "that instance is read-only" | The instance has `"readOnly": true`. Remove it, or use another instance, to write. |
+| "Collibra did not respond within … ms" | Raise `timeoutMs` for the instance, or narrow the request |
 | "401 Unauthorized" | Check credentials in `config.json`; verify they work in the Collibra web UI |
 | "Instance not found" | `instance_name` in tool calls must exactly match a `name` in `config.json` (case-sensitive) |
 | "Cannot find module" | Run `npm run build` — the `dist/` folder must exist |

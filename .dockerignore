@@ -1,0 +1,16 @@
+.git
+.github
+.vscode
+.claude
+node_modules
+dist
+logs
+test
+scripts
+docs
+deploy
+*.md
+*.mcpb
+config.json
+collibraRESTSchema.json
+graphqlSchema.json

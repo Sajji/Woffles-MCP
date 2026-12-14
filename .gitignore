@@ -157,3 +157,9 @@ graphqlSchema.json
 
 #scripts
 /scripts/
+
+# Packaged extension output (npm run pack:mcpb)
+/build/
+
+# Local demo data notes
+VADemoData.md

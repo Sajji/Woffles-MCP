@@ -1,6 +1,7 @@
-import { okPretty, okWithNext } from '../utils/tool-result.js';
+import { ok, okPretty, okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { findRelation, relationTypeLabels } from '../utils/relations.js';
+import { resolveRelationBetween } from '../utils/name-resolution.js';
 import { clientFor } from './_context.js';
 
 export const createRelationTool = {
@@ -9,7 +10,8 @@ export const createRelationTool = {
     'Create a typed relationship between two assets in a Collibra instance. ' +
     'This tool is idempotent: if a relation of the same type already exists between the two assets, ' +
     'the existing relation is returned without creating a duplicate. ' +
-    'Use get_relation_types to find the relation_type_id. ' +
+    'Give the relation type as relation_type_id, or as relation_role: its label read from source to target ' +
+    '(e.g. "is synonym of"); the asset types of the two assets pick the matching relation type. ' +
     'Use get_asset_relations on the source asset to verify what relations already exist before calling this tool. ' +
     'Returns the relation id regardless of whether it was newly created or already existed. ' +
     'For creating 2 or more relations at once, prefer bulk_create_relations — it uses /relations/bulk for one round trip.',
@@ -30,12 +32,14 @@ export const createRelationTool = {
       },
       relation_type_id: {
         type: 'string',
-        description:
-          'UUID of the relation type that defines the relationship semantics. ' +
-          'Use get_relation_types to find valid relation type IDs.',
+        description: 'UUID of the relation type (or give relation_role).',
+      },
+      relation_role: {
+        type: 'string',
+        description: 'The relation\'s role as read from the source asset to the target (e.g. "is synonym of"), instead of relation_type_id.',
       },
     },
-    required: ['instance_name', 'source_asset_id', 'target_asset_id', 'relation_type_id'],
+    required: ['instance_name', 'source_asset_id', 'target_asset_id'],
   },
   outputSchema: {
     type: 'object',
@@ -45,9 +49,19 @@ export const createRelationTool = {
 };
 
 export async function executeCreateRelation(args: any): Promise<ToolResult> {
-  const { instance_name, source_asset_id, target_asset_id, relation_type_id } = args;
+  const { instance_name, source_asset_id, target_asset_id } = args;
 
   const { client } = clientFor(instance_name);
+
+  let relation_type_id: string = args.relation_type_id;
+  if (!relation_type_id) {
+    if (!args.relation_role) {
+      return ok({ error: true, instance: instance_name, message: 'relation_type_id or relation_role is required.' });
+    }
+    const relation = await resolveRelationBetween(client, args.relation_role, source_asset_id, target_asset_id);
+    if (!relation.ok) return ok({ error: true, instance: instance_name, message: relation.error });
+    relation_type_id = relation.value.id;
+  }
 
   // ── Idempotency check ─────────────────────────────────────────────
   // Exact (source, target, type) triple — a relation of a different type

@@ -1,6 +1,8 @@
 import { ok, okPretty, okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
-import { fetchApplicableAssignment } from '../utils/operating-model-cache.js';
+import type { CollibraClient } from '../utils/collibra-client.js';
+import { fetchApplicableAssignment, type AssetTypeAssignments } from '../utils/operating-model-cache.js';
+import { resolveAssetType, resolveAttributeType, resolveDomain, resolveStatus, type Resolved } from '../utils/name-resolution.js';
 import { coerceAttributeValues, getAttributeTypeInfo, type AttributeTypeInfo } from '../utils/attributes.js';
 import { findEventWorkflows, trackInstancesAction, triggeredField } from '../utils/workflows.js';
 import { clientFor } from './_context.js';
@@ -12,11 +14,12 @@ export const bulkCreateAssetsTool = {
     'optionally followed by a single POST /rest/2.0/attributes/bulk call for all attribute values across the batch. ' +
     'Use this tool for ALL asset creation — single or batch — for consistent preview/confirm safety. ' +
     'Mixed asset types and mixed target domains in one batch are supported. ' +
+    'Asset type, domain, status and attributes can each be given by name or by UUID; a name that is unknown or shared by ' +
+    'several items is reported with the candidates and nothing is created. ' +
     'Two-step safety: ' +
-    '1) Call with confirm=false (default) to PREVIEW the batch and detect existing assets by (domain_id, name). ' +
+    '1) Call with confirm=false (default) to PREVIEW the batch and detect existing assets by (domain, name). ' +
     '2) Call again with confirm=true to APPLY. ' +
-    'Use prepare_create_asset first to resolve assetTypeId and domainId. ' +
-    'For Business Terms, use asset_type_id=00000000-0000-0000-0000-000000011001 and Definition attribute type id 00000000-0000-0000-0000-000000000202.',
+    'prepare_create_asset is optional: use it to see which attributes an asset type requires in a domain.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -32,17 +35,20 @@ export const bulkCreateAssetsTool = {
           type: 'object',
           properties: {
             name: { type: 'string', description: 'Full name of the asset (must be unique within domain).' },
-            asset_type_id: { type: 'string', description: 'UUID of the asset type.' },
-            domain_id: { type: 'string', description: 'UUID of the target domain.' },
+            asset_type_id: { type: 'string', description: 'UUID of the asset type (or give asset_type).' },
+            asset_type: { type: 'string', description: 'Asset type by name or public ID (e.g. "Business Term"), instead of asset_type_id.' },
+            domain_id: { type: 'string', description: 'UUID of the target domain (or give domain).' },
+            domain: { type: 'string', description: 'Target domain by exact name, instead of domain_id.' },
             display_name: { type: 'string', description: 'Optional display name.' },
-            status_id: { type: 'string', description: 'Optional UUID of the workflow status.' },
+            status_id: { type: 'string', description: 'Optional UUID of the status (or give status).' },
+            status: { type: 'string', description: 'Optional status by name (e.g. "Candidate"), instead of status_id.' },
             attributes: {
               type: 'object',
-              description: 'Optional map of attribute type UUID → string value. Fanned out via /attributes/bulk after asset creation.',
+              description: 'Optional map of attribute name or attribute type UUID → string value (e.g. {"Definition": "..."}). Fanned out via /attributes/bulk after asset creation.',
               additionalProperties: { type: 'string' },
             },
           },
-          required: ['name', 'asset_type_id', 'domain_id'],
+          required: ['name'],
         },
       },
       confirm: {
@@ -65,14 +71,67 @@ export const bulkCreateAssetsTool = {
   },
 };
 
-export async function executeBulkCreateAssets(args: any): Promise<ToolResult> {
-  const { instance_name, assets, confirm = false, skip_existing = true } = args;
+/**
+ * Resolve each asset's type, domain and status to UUIDs. Returns the assets
+ * with ids filled in, plus what could not be resolved; each distinct name is
+ * looked up once.
+ */
+async function resolveAssetNames(
+  client: CollibraClient,
+  assets: any[],
+): Promise<{ assets: any[]; unresolved: { name: string; problems: string[] }[] }> {
+  const memo = new Map<string, Promise<Resolved<{ id: string }>>>();
+  const once = (kind: string, ref: string, lookup: () => Promise<Resolved<{ id: string }>>) => {
+    const key = `${kind}|${ref.trim().toLowerCase()}`;
+    if (!memo.has(key)) memo.set(key, lookup());
+    return memo.get(key)!;
+  };
+  const unresolved: { name: string; problems: string[] }[] = [];
+  const resolvedAssets = await Promise.all(
+    assets.map(async (input: any) => {
+      const asset = { ...input };
+      const problems: string[] = [];
+      const fill = async (idField: string, nameField: string, required: boolean, lookup: (ref: string) => Promise<Resolved<{ id: string }>>) => {
+        if (asset[idField]) return;
+        if (!asset[nameField]) {
+          if (required) problems.push(`${idField} or ${nameField} is required.`);
+          return;
+        }
+        const found = await once(nameField, asset[nameField], () => lookup(asset[nameField]));
+        if (found.ok) asset[idField] = found.value.id;
+        else problems.push(found.error);
+      };
+      await Promise.all([
+        fill('asset_type_id', 'asset_type', true, (ref) => resolveAssetType(client, ref)),
+        fill('domain_id', 'domain', true, (ref) => resolveDomain(client, ref)),
+        fill('status_id', 'status', false, (ref) => resolveStatus(client, ref)),
+      ]);
+      if (problems.length) unresolved.push({ name: input.name, problems });
+      return asset;
+    }),
+  );
+  return { assets: resolvedAssets, unresolved };
+}
 
-  if (!Array.isArray(assets) || assets.length === 0) {
+export async function executeBulkCreateAssets(args: any): Promise<ToolResult> {
+  const { instance_name, confirm = false, skip_existing = true } = args;
+
+  if (!Array.isArray(args.assets) || args.assets.length === 0) {
     return ok({ error: 'assets must be a non-empty array of asset descriptors.' });
   }
 
   const { client } = clientFor(instance_name);
+
+  // Names become UUIDs first; every later step works on ids.
+  const { assets, unresolved } = await resolveAssetNames(client, args.assets);
+  if (unresolved.length) {
+    return ok({
+      error: true,
+      instance: instance_name,
+      message: `${unresolved.length} asset(s) name an asset type, domain or status that could not be resolved. Nothing was created.`,
+      unresolved,
+    });
+  }
 
   // Detect existing assets per (domain_id, name) in parallel
   const existenceChecks = await Promise.all(
@@ -107,11 +166,13 @@ export async function executeBulkCreateAssets(args: any): Promise<ToolResult> {
   // that actually applies there (same gate as create_asset). If it cannot be
   // determined, skip enforcement rather than block.
   const reqKey = (a: any) => `${a.asset_type_id}|${a.domain_id}`;
+  const assignmentByKey = new Map<string, AssetTypeAssignments | null>();
   const requiredByType = new Map<string, { id: string; name: string }[]>();
   await Promise.all(
     [...new Map<string, any>(assets.map((a: any) => [reqKey(a), a])).values()].map(async (a: any) => {
       try {
         const assignment = await fetchApplicableAssignment(instance_name, a.asset_type_id, a.domain_id);
+        assignmentByKey.set(reqKey(a), assignment);
         requiredByType.set(
           reqKey(a),
           (assignment?.attributeTypes ?? []).filter((t) => (t.minimumOccurrences ?? 0) >= 1).map((t) => ({ id: t.id, name: t.name })),
@@ -131,16 +192,22 @@ export async function executeBulkCreateAssets(args: any): Promise<ToolResult> {
   const prepared = await Promise.all(
     existenceChecks.map(async (c, i) => {
       const provided = (c.input.attributes as Record<string, unknown>) || {};
-      const missingRequired = (requiredByType.get(reqKey(c.input)) || []).filter((r) => !(r.id in provided));
       const attributeValues: { typeId: string; value: string | number | boolean }[] = [];
       const attributeErrors: string[] = [];
-      for (const [typeId, raw] of Object.entries(provided)) {
+      const providedTypeIds = new Set<string>();
+      // Keys are attribute names or UUIDs; names resolve against the assignment for this type and domain.
+      for (const [key, raw] of Object.entries(provided)) {
         try {
+          const attribute = await resolveAttributeType(client, key, assignmentByKey.get(reqKey(c.input)));
+          if (!attribute.ok) throw new Error(attribute.error);
+          const typeId = attribute.value.id;
+          providedTypeIds.add(typeId);
           for (const value of coerceAttributeValues(await typeInfo(typeId), raw)) attributeValues.push({ typeId, value });
         } catch (err) {
           attributeErrors.push((err as Error).message);
         }
       }
+      const missingRequired = (requiredByType.get(reqKey(c.input)) || []).filter((r) => !providedTypeIds.has(r.id));
       const blocked = missingRequired.length > 0 || attributeErrors.length > 0;
       return { ...c, duplicateInRequest: duplicateInRequest[i], missingRequired, attributeValues, attributeErrors, blocked };
     }),

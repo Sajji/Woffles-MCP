@@ -49,8 +49,9 @@ export const listAssessmentsTool = {
       },
       limit: {
         type: 'number',
-        description: 'Optional: Maximum number of assessments to return (default: 10, max: 50)',
+        description: 'Optional: Maximum number of assessments to return (default: 10)',
         default: 10,
+        maximum: 50,
       },
       cursor: {
         type: 'string',

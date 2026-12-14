@@ -1,16 +1,19 @@
 {
+  "$schema": "./config.schema.json",
+  "_comment_readOnly": "Top-level readOnly: true makes every instance read-only and hides write tools. Individual instances can also set \"readOnly\": true, so Production can be read-only while Sandbox is writable.",
   "readOnly": true,
   "_comment_toolToggles": "Optional per-tool enable/disable. When 'enabledTools' is a non-empty array, ONLY those tools are exposed (allowlist). Otherwise, any tool listed in 'disabledTools' is hidden (denylist). enabledTools takes precedence. Env overrides: COLLIBRA_ENABLED_TOOLS / COLLIBRA_DISABLED_TOOLS (comma-separated).",
   "enabledTools": [],
   "disabledTools": [],
   "_comment_secrets": "Any value can be a secret reference instead of plaintext: ${env:NAME}, ${file:/run/secrets/name}, or ${keychain:target} (Windows Credential Manager generic credential, macOS Keychain service, Linux libsecret service).",
-  "_comment_instances": "auth.type: 'basic' (default) or 'session' (REST session login with cookie + CSRF; auto re-login). OAuth is not used, so this works for FedRAMP and self-hosted (CPSH). tls.caFile trusts a custom/agency CA (preferred over 'insecure'); tls.clientCertFile + tls.clientKeyFile enable mutual TLS.",
+  "_comment_instances": "auth.type: 'basic' (default) or 'session' (REST session login with cookie + CSRF; auto re-login). OAuth is not used, so this works for FedRAMP and self-hosted (CPSH). tls.caFile trusts a custom/agency CA (preferred over 'insecure'); tls.clientCertFile + tls.clientKeyFile enable mutual TLS. Optional per instance: readOnly, proxy (else HTTP_PROXY / HTTPS_PROXY / NO_PROXY apply), timeoutMs (default 60000), maxRetries for throttled reads (default 2).",
   "instances": [
     {
       "name": "Production",
       "baseUrl": "https://your-instance.collibra.com",
       "username": "your-username",
-      "password": "your-password"
+      "password": "your-password",
+      "readOnly": true
     },
     {
       "name": "SelfHosted",
@@ -18,6 +21,8 @@
       "username": "svc-collibra-mcp",
       "password": "${keychain:woffles/SelfHosted}",
       "auth": { "type": "session" },
+      "proxy": "http://proxy.agency.example:8080",
+      "timeoutMs": 120000,
       "tls": {
         "caFile": "C:/certs/agency-root-ca.pem",
         "clientCertFile": "C:/certs/mcp-client.pem",
@@ -32,6 +37,11 @@
       "insecure": true
     }
   ],
+  "_comment_previewToken": "Tools with a confirm flag return a previewToken from their preview; confirm=true must send it back as preview_token. Tokens expire after ttlSeconds (default 900). Set 'secret' (a secret reference) only when several server processes must accept each other's tokens.",
+  "previewToken": { "ttlSeconds": 900 },
+  "_comment_capabilities": "capabilityChecks (default true): a tool is refused up front when its instance lacks the feature it needs (technical lineage, Semantic Blueprint, assessments, data contracts, classification, GraphQL). hideUnavailableTools (default false): with exactly one instance configured, also leave such tools out of tools/list.",
+  "capabilityChecks": true,
+  "hideUnavailableTools": false,
   "_comment_externalSources": "Opt-in only. External sources call public internet APIs; leave disabled in FedRAMP / restricted-egress environments.",
   "externalSources": {
     "starWars": {
@@ -41,7 +51,7 @@
   },
   "_comment_skillsDir": "Optional: external skills directory merged over the embedded catalog. Layout: <dir>/<namespace>/<name>/SKILL.md. Env override: COLLIBRA_MCP_SKILLS_DIR.",
   "skillsDir": "",
-  "_comment_http": "Optional: serve MCP over streamable HTTP on localhost instead of stdio. Also enabled by --http[=port] or COLLIBRA_MCP_HTTP_PORT. Only loopback Host/Origin headers are accepted (DNS-rebinding protection). Optional 'token' (empty = none) requires clients to send 'Authorization: Bearer <token>' — use a secret reference, e.g. \"${env:WOFFLES_HTTP_TOKEN}\".",
+  "_comment_http": "Optional: serve MCP over streamable HTTP instead of stdio. Also enabled by --http[=port] or COLLIBRA_MCP_HTTP_PORT. By default it listens on localhost and calls run as each instance's configured account; 'token' (a secret reference) then requires 'Authorization: Bearer <token>'. For a shared server see docs/DEPLOYMENT.md: \"auth\": \"passthrough\" uses each caller's own Collibra username and password (HTTP Basic) and \"host\" listens beyond localhost, which requires authentication plus 'tls' or 'tlsTerminatedByProxy'.",
   "http": { "enabled": false, "port": 3399, "token": "" },
   "_comment_validateOutput": "Optional: when true, tool outputs are checked against their outputSchema and mismatches are logged (warn-only).",
   "validateOutput": false,

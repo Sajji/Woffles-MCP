@@ -22,7 +22,7 @@ Every definition returned by `find_workflow_definitions` has a `trigger`:
    - `ready`: fine to start.
    - `blocked`: read `blockers` (disabled definition, items it isn't assigned to, missing required start-form fields). Fill `form_properties` from `missingRequiredFields` and preview again.
    - `event_triggered`: see below.
-3. Confirm with the user, then call again with `confirm=true`. Starting can create tasks for and notify real users.
+3. Confirm with the user, then call again with `confirm=true` and `preview_token` set to the `previewToken` from step 2. Starting can create tasks for and notify real users.
 4. **`find_workflow_instances`** (by `business_item_id` or `workflow_definition_id`) to check `ended`, `inError`, and `openTasks`.
 5. **`complete_workflow_task`** for open tasks the user should act on (preview first).
 

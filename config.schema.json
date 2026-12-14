@@ -1,0 +1,103 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/Sajji/Woffles-MCP/config.schema.json",
+  "title": "Woffles MCP Server for Collibra configuration",
+  "type": "object",
+  "required": ["instances"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "instances": {
+      "type": "array",
+      "description": "The Collibra instances tools can be pointed at with instance_name.",
+      "items": {
+        "type": "object",
+        "required": ["name", "baseUrl"],
+        "properties": {
+          "name": { "type": "string", "description": "Name used as instance_name in tool calls." },
+          "baseUrl": { "type": "string", "description": "Collibra URL without a trailing slash, e.g. https://your-instance.collibra.com." },
+          "username": { "type": "string", "description": "Account every call runs as. Optional only with http.auth \"passthrough\"." },
+          "password": { "type": "string", "description": "Prefer a secret reference: ${env:NAME}, ${file:/path} or ${keychain:target}." },
+          "readOnly": { "type": "boolean", "description": "Write tools refuse this instance even when the server as a whole is writable." },
+          "insecure": { "type": "boolean", "description": "Development only: skip TLS certificate verification. Prefer tls.caFile." },
+          "auth": {
+            "type": "object",
+            "properties": {
+              "type": { "enum": ["basic", "session"], "description": "basic (default): HTTP Basic on every request. session: REST session login with cookie and CSRF token." }
+            }
+          },
+          "tls": {
+            "type": "object",
+            "description": "Custom CA bundle and/or mutual-TLS client certificate (PEM files).",
+            "properties": {
+              "caFile": { "type": "string" },
+              "clientCertFile": { "type": "string" },
+              "clientKeyFile": { "type": "string" },
+              "clientKeyPassphrase": { "type": "string" }
+            }
+          },
+          "proxy": { "type": "string", "description": "HTTP(S) proxy for this instance. When unset, HTTP_PROXY / HTTPS_PROXY / NO_PROXY apply." },
+          "timeoutMs": { "type": "number", "exclusiveMinimum": 0, "description": "How long to wait for a Collibra response, in milliseconds. Default 60000." },
+          "maxRetries": { "type": "integer", "minimum": 0, "description": "Retries for read requests that Collibra throttled or briefly could not serve. Default 2." }
+        }
+      }
+    },
+    "readOnly": { "type": "boolean", "description": "When true, no instance can be written to and write tools are not listed." },
+    "previewToken": {
+      "type": "object",
+      "description": "Applying a previewed write (confirm=true) must present the token its preview returned.",
+      "properties": {
+        "secret": { "type": "string", "description": "Shared signing secret so several server processes accept each other's tokens. Use a secret reference." },
+        "ttlSeconds": { "type": "number", "exclusiveMinimum": 0, "description": "How long a preview token stays valid. Default 900." }
+      }
+    },
+    "enabledTools": { "type": "array", "items": { "type": "string" }, "description": "Allowlist: when non-empty, only these tools are exposed. Takes precedence over disabledTools." },
+    "disabledTools": { "type": "array", "items": { "type": "string" }, "description": "Denylist of tool names to hide." },
+    "listLegacyTools": { "type": "boolean", "description": "Also list superseded tools in tools/list. They are always callable." },
+    "capabilityChecks": { "type": "boolean", "description": "Refuse a tool up front when its instance lacks the feature it needs. Default true." },
+    "hideUnavailableTools": { "type": "boolean", "description": "Leave tools out of tools/list when the single configured instance lacks their feature. Default false." },
+    "externalSources": {
+      "type": "object",
+      "description": "Opt-in non-Collibra sources. They call public internet APIs.",
+      "properties": {
+        "starWars": {
+          "type": "object",
+          "properties": { "enabled": { "type": "boolean" }, "baseUrl": { "type": "string" } }
+        }
+      }
+    },
+    "skillsDir": { "type": "string", "description": "External skills directory merged over the embedded catalog." },
+    "http": {
+      "type": "object",
+      "description": "Serve MCP over streamable HTTP instead of stdio.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535, "description": "Default 3399." },
+        "host": { "type": "string", "description": "Interface to listen on. Default 127.0.0.1. Anything else requires authentication and TLS." },
+        "auth": { "enum": ["server", "passthrough"], "description": "server (default): calls run as the configured account. passthrough: each request's Basic credentials are used." },
+        "token": { "type": "string", "description": "Bearer token clients must send. Use a secret reference. Not used with passthrough." },
+        "allowedHosts": { "type": "array", "items": { "type": "string" }, "description": "Host header values accepted besides the loopback names." },
+        "allowedOrigins": { "type": "array", "items": { "type": "string" }, "description": "Browser origins accepted besides loopback origins." },
+        "tls": {
+          "type": "object",
+          "description": "Serve HTTPS directly with this certificate (PEM files).",
+          "properties": { "certFile": { "type": "string" }, "keyFile": { "type": "string" }, "keyPassphrase": { "type": "string" } }
+        },
+        "tlsTerminatedByProxy": { "type": "boolean", "description": "A reverse proxy in front of this server terminates TLS." },
+        "maxBodyBytes": { "type": "integer", "minimum": 1, "description": "Largest request body accepted, in bytes. Default 4194304." }
+      }
+    },
+    "validateOutput": { "type": "boolean", "description": "Check tool outputs against their output schema and log mismatches." },
+    "audit": {
+      "type": "object",
+      "description": "Tamper-evident audit trail (hash-chained JSONL). Forced on by complianceMode.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "path": { "type": "string", "description": "Default: <config dir>/logs/audit.jsonl." },
+        "logReads": { "type": "boolean" },
+        "maxBytes": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "complianceMode": { "type": "string", "description": "\"fedramp\": https and verified TLS, secret references only, no external sources, mandatory audit." },
+    "requireFips": { "type": "boolean", "description": "Fail startup unless Node's crypto is in FIPS mode." }
+  }
+}

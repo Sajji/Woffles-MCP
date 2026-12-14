@@ -1,5 +1,8 @@
-import { isReadOnly, isToolEnabledByConfig, getStarWarsSource, getToolToggles, loadConfig } from '../config.js';
-import { normalizeInputSchema, validateToolArgs } from '../utils/validation.js';
+import { isReadOnly, isInstanceReadOnly, isToolEnabledByConfig, getStarWarsSource, getToolToggles, loadConfig } from '../config.js';
+import { normalizeInputSchema, validateToolArgs, ToolInputError } from '../utils/validation.js';
+import { checkPreviewToken, issuePreviewToken, previewTokenMessage } from '../utils/preview-token.js';
+import { failureMessage } from '../utils/tool-result.js';
+import { assertCapability } from '../utils/capabilities.js';
 import { WRITE_TOOL_NAMES, annotationsFor, humanizeToolName } from './annotations.js';
 import type { ToolResult } from '../types.js';
 import { getInstancesTool, executeGetInstances } from './get-instances.js';
@@ -96,6 +99,16 @@ import { getUserUsageTool, executeGetUserUsage } from './get-user-usage.js';
 import { getAssetUsageTool, executeGetAssetUsage } from './get-asset-usage.js';
 import { findComplexRelationsTool, executeFindComplexRelations } from './find-complex-relations.js';
 import { findUsersTool, executeFindUsers } from './find-users.js';
+import { getUserAccessTool, executeGetUserAccess } from './get-user-access.js';
+import { findUserGroupsTool, executeFindUserGroups } from './find-user-groups.js';
+import { findRolesTool, executeFindRoles } from './find-roles.js';
+import { findResponsibilitiesTool, executeFindResponsibilities } from './find-responsibilities.js';
+import { manageUsersTool, executeManageUsers } from './manage-users.js';
+import { manageUserGroupsTool, executeManageUserGroups } from './manage-user-groups.js';
+import { manageRolesTool, executeManageRoles } from './manage-roles.js';
+import { manageResponsibilitiesTool, executeManageResponsibilities } from './manage-responsibilities.js';
+import { userLifecycleTool, executeUserLifecycle } from './user-lifecycle.js';
+import { accessReviewTool, executeAccessReview } from './access-review.js';
 import { findRatingsTool, executeFindRatings } from './find-ratings.js';
 import { listCollibraSkillsTool, executeListCollibraSkills, loadCollibraSkillTool, executeLoadCollibraSkill } from './collibra-skills.js';
 import { listContextSpecificationsTool, executeListContextSpecifications, getContextSpecificationTool, executeGetContextSpecification } from './context-specifications.js';
@@ -208,6 +221,16 @@ const TOOL_DEFINITIONS: Array<[any, Executor]> = [
   [getAssetUsageTool, executeGetAssetUsage],
   [findComplexRelationsTool, executeFindComplexRelations],
   [findUsersTool, executeFindUsers],
+  [getUserAccessTool, executeGetUserAccess],
+  [findUserGroupsTool, executeFindUserGroups],
+  [findRolesTool, executeFindRoles],
+  [findResponsibilitiesTool, executeFindResponsibilities],
+  [manageUsersTool, executeManageUsers],
+  [manageUserGroupsTool, executeManageUserGroups],
+  [manageRolesTool, executeManageRoles],
+  [manageResponsibilitiesTool, executeManageResponsibilities],
+  [userLifecycleTool, executeUserLifecycle],
+  [accessReviewTool, executeAccessReview],
   [findRatingsTool, executeFindRatings],
   [listCollibraSkillsTool, executeListCollibraSkills],
   [loadCollibraSkillTool, executeLoadCollibraSkill],
@@ -247,9 +270,31 @@ const informativeOutputSchema = (schema: any) =>
 const aliasCanonical = new Map(TOOL_ALIASES.map(({ alias, canonical }) => [alias, canonical]));
 
 /** Canonical name for a tool or alias. */
-const canonicalOf = (name: string) => aliasCanonical.get(name) ?? name;
+export const canonicalOf = (name: string) => aliasCanonical.get(name) ?? name;
 
-export const registeredTools = [...allTools, ...aliasTools].map(({ outputSchema, ...t }: any) => ({
+/** A tool with a `confirm` flag has a preview step, so applying it takes a preview token. */
+const hasPreview = (schema: any): boolean => !!schema?.properties && 'confirm' in schema.properties;
+
+function withPreviewTokenParameter(tool: any) {
+  if (!hasPreview(tool.inputSchema)) return tool;
+  return {
+    ...tool,
+    description:
+      `${tool.description} confirm=true must be sent with preview_token: the previewToken returned by a preview of the same arguments.`,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: {
+        ...tool.inputSchema.properties,
+        preview_token: {
+          type: 'string',
+          description: 'The previewToken returned by the preview (confirm=false) of this exact call. Required with confirm=true.',
+        },
+      },
+    },
+  };
+}
+
+export const registeredTools = [...allTools, ...aliasTools].map(withPreviewTokenParameter).map(({ outputSchema, ...t }: any) => ({
   ...t,
   ...(informativeOutputSchema(outputSchema) ? { outputSchema } : {}),
   // Central constraints (UUID patterns, limit/offset bounds) are advertised AND enforced.
@@ -314,13 +359,30 @@ export const LEGACY_TOOLS: Record<string, string> = {
 
 const listLegacy = () => loadConfig().listLegacyTools === true;
 
-export const tools = registeredTools
-  .filter(t => unavailableReason(t.name) === null)
-  // Legacy tools stay callable but are only advertised on request.
-  .filter(t => !(t.name in LEGACY_TOOLS) || listLegacy())
-  .map(t => (t.name in LEGACY_TOOLS ? { ...t, description: `[Legacy — prefer ${LEGACY_TOOLS[t.name]}] ${t.description}` } : t))
-  // Don't advertise the opt-in demo source when it's switched off.
-  .filter(t => t.name !== 'search_star_wars' || getStarWarsSource().enabled);
+/**
+ * The tools advertised to clients. Depends on configuration (read-only mode,
+ * toggles, legacy listing), so the server calls this for every tools/list.
+ */
+export function listTools() {
+  return registeredTools
+    .filter(t => unavailableReason(t.name) === null)
+    // Legacy tools stay callable but are only advertised on request.
+    .filter(t => !(t.name in LEGACY_TOOLS) || listLegacy())
+    .map(t => (t.name in LEGACY_TOOLS ? { ...t, description: `[Legacy — prefer ${LEGACY_TOOLS[t.name]}] ${t.description}` } : t))
+    // Don't advertise the opt-in demo source when it's switched off.
+    .filter(t => t.name !== 'search_star_wars' || getStarWarsSource().enabled);
+}
+
+/** The advertised tools under the configuration in effect when this module was first imported. */
+export const tools = listTools();
+
+const registeredByName = new Map(registeredTools.map((t) => [t.name, t]));
+
+/** Declared output schema of a tool, or undefined when it has none worth advertising. */
+export function outputSchemaOf(toolName: string): unknown {
+  return (registeredByName.get(toolName) as { outputSchema?: unknown } | undefined)?.outputSchema;
+}
+
 // Tool executor map (canonical names; aliases are added below). Executors may
 // return a plain string (legacy) or a ToolResult to also emit structuredContent.
 export const toolExecutors: Record<string, Executor> = Object.fromEntries(
@@ -346,13 +408,28 @@ export async function executeTool(toolName: string, args: any): Promise<ToolResu
   if (reason) throw new Error(reason);
 
   const canonical = canonicalOf(toolName);
-  const inputSchema = registeredTools.find((t) => t.name === toolName)?.inputSchema;
+  const inputSchema = registeredByName.get(toolName)?.inputSchema;
   // Throws ToolInputError (→ MCP isError) before anything reaches Collibra.
   const validArgs = validateToolArgs(toolName, inputSchema, args);
-  return auditedExecute(canonical, validArgs, inputSchema, WRITE_TOOL_NAMES.includes(canonical), async () => {
+  const isWrite = WRITE_TOOL_NAMES.includes(canonical);
+  if (isWrite && typeof validArgs?.instance_name === 'string' && isInstanceReadOnly(validArgs.instance_name)) {
+    throw new Error(
+      `Tool "${toolName}" cannot be used on instance "${validArgs.instance_name}": that instance is read-only. ` +
+        `Set "readOnly": false on the instance in config.json to enable write operations.`,
+    );
+  }
+  const previewed = hasPreview(inputSchema);
+  if (previewed && validArgs.confirm === true) {
+    const problem = checkPreviewToken(canonical, validArgs, validArgs.preview_token);
+    if (problem) throw new ToolInputError(previewTokenMessage(toolName, problem));
+  }
+  return auditedExecute(canonical, validArgs, inputSchema, isWrite, async () => {
     try {
+      // A tool whose feature the instance lacks is refused here, before it calls Collibra.
+      await assertCapability(canonical, validArgs?.instance_name);
       const result = await executor(validArgs);
       if (typeof result === 'string') return { text: result };
+      if (previewed && validArgs.confirm !== true) return withPreviewToken(canonical, validArgs, result);
       // Compact JSON: when the text block is just the (pretty-printed) structured
       // payload, emit it without indentation — indentation costs tokens and adds nothing.
       if (result.structured !== undefined && result.text === JSON.stringify(result.structured, null, 2)) {
@@ -365,4 +442,27 @@ export async function executeTool(toolName: string, args: any): Promise<ToolResu
       return errorResult(error, validArgs);
     }
   });
+}
+
+/**
+ * Add the preview token to a successful preview, and name it in the preview's
+ * own instructions. A failed preview gets no token: there is nothing to apply.
+ */
+function withPreviewToken(tool: string, args: any, result: ToolResult): ToolResult {
+  const payload = result.structured;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload) || failureMessage(result) !== undefined) return result;
+  const structured: Record<string, unknown> = { ...payload, previewToken: issuePreviewToken(tool, args) };
+  if (typeof structured.instructions === 'string') {
+    structured.instructions = structured.instructions.replace(/confirm=true/g, 'confirm=true and preview_token set to previewToken');
+  }
+  return { text: JSON.stringify(structured), structured };
+}
+
+/**
+ * The token a preview of these arguments returns, without running the preview.
+ * For tests and scripts that drive the registry directly.
+ */
+export function previewTokenFor(toolName: string, args: any): string {
+  const validArgs = validateToolArgs(toolName, registeredByName.get(toolName)?.inputSchema, { ...args, confirm: false });
+  return issuePreviewToken(canonicalOf(toolName), validArgs);
 }

@@ -1,5 +1,9 @@
 # Connecting Claude Desktop to Your Collibra MCP Server
 
+> **Quickest option:** run `npm run pack:mcpb` and open `build/woffles-collibra-<version>.mcpb` in Claude Desktop. It asks for your Collibra URL, username, password (kept in your operating system's secure storage) and whether to stay read-only, and needs none of the steps below. It connects to one instance; for several, follow the manual steps.
+
+Requires Node.js 20.18.1 or later.
+
 ## Step-by-Step Instructions
 
 ### Step 1: Locate Your Claude Desktop Configuration File
@@ -150,7 +154,7 @@ When Claude Desktop starts, you should see your Collibra tools available:
 
 1. Start a new conversation
 2. Look for the tools icon or hammer icon
-3. You should see your Collibra tools — 46 in read-only mode or 71 with `"readOnly": false` (plus 3 chip-compatible aliases), for example:
+3. You should see your Collibra tools — 59 in read-only mode or 84 with `"readOnly": false` (plus 3 chip-compatible aliases), for example:
    - get_asset_types
    - query_assets
    - search_assets_by_name
@@ -161,20 +165,16 @@ When Claude Desktop starts, you should see your Collibra tools available:
    - get_asset_responsibilities
    - get_attribute_types
    - get_relation_types
-   - get_table_semantics
-   - get_business_term_data
-   - get_lineage_upstream
-   - get_lineage_downstream
-   - get_lineage_entity
+   - get_asset_semantics
+   - get_lineage
    - search_lineage_entities
-   - update_asset_description
-   - bulk_update_asset_descriptions
-   - update_asset_attribute
+   - edit_asset
+   - bulk_create_assets
    - bulk_update_asset_attributes
 
 4. Try asking Claude: **"List all communities from my Production Collibra instance"**
 
-> **Note:** If `"readOnly": true` is set in your `config.json` (the default), write tools (`update_asset_description`, `bulk_update_asset_descriptions`, `update_asset_attribute`, `bulk_update_asset_attributes`) will **not** appear in the list. This is intentional — it prevents the AI from making changes without your explicit authorisation. You will see 16 tools instead of 20.
+> **Note:** If `"readOnly": true` is set in your `config.json` (the default), the 25 write tools (such as `edit_asset`, `bulk_create_assets` and `bulk_update_asset_attributes`) will **not** appear in the list. This is intentional — it prevents the AI from making changes without your explicit authorisation. An instance marked `"readOnly": true` on its own is refused by write tools while other instances stay writable.
 
 ---
 
@@ -382,7 +382,7 @@ You'll know it's working when:
 
 1. ✅ Claude Desktop starts without errors
 2. ✅ You see 🔌 or 🔨 icon showing available tools
-3. ✅ You can see 13 Collibra tools in the list
+3. ✅ You can see the Collibra tools in the list (59 read-only, 84 with writes enabled)
 4. ✅ Claude responds to queries using your Collibra data
 5. ✅ Tool responses contain actual data from your instances
 
@@ -395,6 +395,51 @@ You'll know it's working when:
 3. **Test with VS Code first** before trying Claude Desktop
 4. **Check logs** if something doesn't work
 5. **Validate JSON** before restarting Claude Desktop
+
+---
+
+## 🧱 Adding Databricks Managed MCP Servers (OAuth)
+
+Databricks hosts MCP servers over HTTP in your workspace. Endpoints (replace `<host>`, e.g. `adb-123.1.azuredatabricks.net`):
+
+- Genie space: `https://<host>/api/2.0/mcp/genie/<genie_space_id>`
+- Vector Search: `https://<host>/api/2.0/mcp/vector-search/<catalog>/<schema>`
+- UC functions: `https://<host>/api/2.0/mcp/functions/<catalog>/<schema>`
+
+**Prerequisites:** Unity Catalog, Managed MCP Servers enabled in your workspace, the [Databricks CLI](https://docs.databricks.com/dev-tools/cli/install.html), and permissions on the target objects (CAN RUN on the Genie space; USE CATALOG/USE SCHEMA plus SELECT or EXECUTE for UC objects).
+
+**Get an OAuth token (user-to-machine):**
+
+```bash
+databricks auth login --host https://<host>
+databricks auth token --host https://<host>
+```
+
+Copy the `access_token` value. It is short-lived (about 1 hour); repeat when it expires. For a service principal, request a token from `https://<host>/oidc/v1/token` with `grant_type=client_credentials&scope=all-apis`.
+
+**VS Code:** [.vscode/mcp.json](../.vscode/mcp.json) already contains a `databricks-genie` server. VS Code prompts for the host, Genie space ID, and token (the token is masked and never stored in the file).
+
+**Claude Desktop:** remote servers with custom headers need the `mcp-remote` bridge. Add alongside `collibra`:
+
+```json
+"databricks-genie": {
+  "command": "npx",
+  "args": [
+    "-y",
+    "mcp-remote",
+    "https://<host>/api/2.0/mcp/genie/<genie_space_id>",
+    "--header",
+    "Authorization:${DATABRICKS_AUTH}"
+  ],
+  "env": {
+    "DATABRICKS_AUTH": "Bearer <access_token>"
+  }
+}
+```
+
+(The header is passed without a space after the colon, with the value coming from `env`, to avoid argument-quoting problems on Windows.) Do not commit tokens.
+
+**Troubleshooting:** 401/403 = expired token or missing grants; 404 = Managed MCP not enabled or wrong path/ID.
 
 ---
 

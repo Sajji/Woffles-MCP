@@ -3,6 +3,8 @@
 Get the Collibra MCP Server running in under 5 minutes.
 
 ```bash
+# Requires Node.js 20.18.1 or later
+
 # 1. Install
 npm install
 
@@ -37,7 +39,7 @@ Once connected to an MCP client, try these prompts:
 
 ## What's Available
 
-The server exposes **97 tools** (plus 3 chip-compatible aliases) covering:
+The server exposes **84 tools** (plus 3 chip-compatible aliases and 18 legacy names that stay callable) covering:
 
 - **Discovery** — configured instances, asset types, statuses, communities, domains, domain types, relation types, attribute types, REST API catalog
 - **Search & retrieval** — POST search, GraphQL queries, full asset details
@@ -60,8 +62,11 @@ The server exposes **97 tools** (plus 3 chip-compatible aliases) covering:
 - **Skills** — embedded workflow guides the AI can list and load (`list_collibra_skills` / `load_collibra_skill`), extensible via `skillsDir`
 - **Context specifications** — Semantic Blueprint specs and per-asset generated YAML context
 - **Multi-API federation** — one MCP server, many APIs: `search_subject` fans a single query across every Collibra instance **and** the public Star Wars API at once (see README)
-- **Write operations** — single + bulk attribute / description updates with preview→confirm safety; Markdown is auto-converted to HTML for rich-text attributes
+- **Write operations** — single + bulk attribute / description updates with preview→confirm safety; applying needs the token the preview returned. Markdown is auto-converted to HTML for rich-text attributes
+- **Names instead of UUIDs** — asset types, domains, statuses, attributes, relation roles and users can be given by name
 
-Set `"readOnly": true` in `config.json` (the default) to hide all 31 write tools from the AI. Set it to `false` to enable them. You can further narrow the surface with `enabledTools` / `disabledTools` (see README).
+Set `"readOnly": true` in `config.json` (the default) to hide all 25 write tools from the AI. Set it to `false` to enable them, or mark individual instances `"readOnly": true` to protect just those. You can further narrow the surface with `enabledTools` / `disabledTools` (see README).
+
+For one instance you can skip the file and set `COLLIBRA_MCP_API_URL`, `COLLIBRA_MCP_API_USR` and `COLLIBRA_MCP_API_PWD` instead. To install into Claude Desktop with one click, run `npm run pack:mcpb` and open the `.mcpb` file it builds.
 
 See [README.md](README.md) for the full tool list, [docs/TOOLS_REFERENCE.md](docs/TOOLS_REFERENCE.md) for per-parameter details, and [INSTALL.md](INSTALL.md) for MCP-client setup.

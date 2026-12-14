@@ -110,6 +110,17 @@ describe('planRestore', () => {
     );
     expect(actions).toEqual([{ assetId: 'a1', action: 'set_attribute_values', typeId: 'note', from: ['added later'], to: [] }]);
   });
+
+  it('moves an asset back to its original domain', async () => {
+    const entry: any = {
+      tool: 'edit_asset',
+      before: [{ id: 'a1', name: 'A', displayName: 'A', statusId: 's', typeId: 't', domainId: 'old', attributes: [] }],
+    };
+    const { actions } = await planRestore(fakeClient({ attributes: [] }), entry);
+    expect(actions).toEqual([
+      { assetId: 'a1', action: 'change_properties', from: { name: 'A', displayName: 'A', statusId: 's', domainId: 'd' }, to: { domainId: 'old' } },
+    ]);
+  });
 });
 
 describe('write snapshot helpers', () => {

@@ -28,7 +28,7 @@ const UUID_PARAMS = new Set([
   'relation_ids', 'source_asset_id', 'target_asset_id', 'source_asset_type_id', 'target_asset_type_id',
   'status_id', 'table_asset_id', 'column_asset_id', 'term_asset_id', 'measure_asset_id',
   'mapped_resource_id', 'base_resource_id', 'resource_id', 'context_id', 'governed_asset_id',
-  'parent_id', 'type_id', 'user_id', 'performed_by_user_id', 'group_id', 'dgc_asset_id',
+  'parent_id', 'type_id', 'group_id', 'dgc_asset_id',
   // get_asset_by_id relation cursors are relation UUIDs (used in an id > cursor filter).
   'outgoing_relations_cursor', 'incoming_relations_cursor',
 ]);

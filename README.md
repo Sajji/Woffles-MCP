@@ -5,24 +5,29 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server for Co
 ## Features
 
 - **Not just Collibra — a true multi-API federation layer.** A single MCP server can integrate *many* APIs, not only Collibra ones. It ships with the public [Star Wars API](https://www.swapi.tech) built in as a live proof point, so `search_subject` can answer a question from **every configured Collibra instance _and_ an external public API in one call**. Add your own REST APIs the same way. ([details below](#not-just-collibra-multi-api-federation))
-- **83 advertised tools** (plus 18 legacy names kept callable — see [Consolidated tools](docs/TOOLS_REFERENCE.md#consolidated-tools-and-legacy-names)) covering discovery, governance, semantic traversal, lineage, asset creation, operating model management, operating model intelligence, API catalog traversal, data classification, data contracts, assessments, workflows, comments, activities, ratings, usage analytics, tags, mappings, Output Module exports, context specifications, skills, bulk operations, write operations, multi-source federation (including the opt-in public Star Wars API), and a tamper-evident audit trail with undo
+- **84 advertised tools** (plus 18 legacy names kept callable — see [Consolidated tools](docs/TOOLS_REFERENCE.md#consolidated-tools-and-legacy-names)) covering discovery, governance, semantic traversal, lineage, asset creation, operating model management, operating model intelligence, API catalog traversal, data classification, data contracts, assessments, workflows, comments, activities, ratings, usage analytics, tags, mappings, Output Module exports, context specifications, skills, bulk operations, write operations, multi-source federation (including the opt-in public Star Wars API), and a tamper-evident audit trail with undo
 - **Multi-instance** support — connect to production, dev, and UAT simultaneously
 - **REST + GraphQL** — uses whichever Collibra API is best for each operation
 - **Full user name resolution** — responsibilities show real names and emails, not UUIDs
 - **Inherited responsibilities** — see who is responsible at asset, domain, and community levels
 - **Semantic traversal** — trace Table → Column → Data Attribute → Business Term and back, or start from a Column or Measure directly
 - **Technical lineage** — upstream/downstream data flow analysis with transformation SQL/script retrieval
-- **Asset & term creation** — two-step `prepare` + `create` workflow for any asset type or business term
+- **Asset & term creation** — `bulk_create_assets` creates one or many assets of any type, naming type, domain, status and attributes by name or UUID; `prepare_create_asset` optionally shows what a type requires in a domain
 - **Operating model intelligence** — cache the full operating model once (`refresh_operating_model`), then use `describe_asset_type`, `find_traversal_path`, and `validate_against_model` for customer-agnostic guidance without extra API calls; `prepare_create_asset` plans creates live from the applicable assignment
 - **Bulk operations** — `bulk_create_assets`, `bulk_create_relations`, `bulk_delete_assets`, `bulk_delete_relations` replace N singleton calls with 1–2 API round trips; all with preview/confirm safety
 - **Compound asset editing** — `edit_asset` applies a list of typed ops (attribute updates, property changes, relation add/remove, tag add, responsibility assign/unassign) to a single asset in one tool call
 - **Data classification** — search data classes, add/remove classification matches on assets
 - **Data contracts** — initialize, list, pull, and push data contract manifests
 - **Assessments** — list, retrieve, create, update, and retake assessments; browse templates and attachments (integrates with the Collibra Assessments REST API at `/rest/assessments/v2`)
-- **Read-only mode** — set `"readOnly": true` in `config.json` to hide all write tools from the AI entirely; safe by default
+- **Read-only mode** — set `"readOnly": true` in `config.json` to hide all write tools from the AI entirely; safe by default. Individual instances can also be read-only, so Production stays protected while Sandbox is writable
+- **Names instead of UUIDs** — write tools accept asset types, domains, statuses, attributes and relation roles by name, and users by username, email address or full name; an unknown or ambiguous name is refused with the candidates
+- **Feature detection** — each instance is checked for technical lineage, Semantic Blueprint, assessments, data contracts, classification and GraphQL; a tool that cannot work there is refused with the reason
+- **Per-user identity without OAuth** — over HTTP, each caller's own Collibra username and password can be used for their calls and recorded in the audit log (see [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md))
+- **Resilient transport** — request timeouts, retries for throttled reads, proxy support and cancellation of Collibra requests when the client cancels a tool call
+- **Claude Desktop extension** — `npm run pack:mcpb` builds a one-click `.mcpb` bundle
 - **Per-tool enable/disable** — narrow the exposed surface with `enabledTools` (allowlist) or `disabledTools` (denylist) in `config.json`, or the `COLLIBRA_ENABLED_TOOLS` / `COLLIBRA_DISABLED_TOOLS` environment variables
 - **Chip-compatible aliases** — the official Collibra `chip` tool names `list_asset_types`, `search_asset_keyword`, and `get_asset_details` are exposed as additive aliases so prompts built against `chip` work unchanged
-- **Two-step safety for writes** — all update/create/delete tools preview changes before applying them (when read-only mode is off)
+- **Two-step safety for writes** — update, delete and bulk tools preview changes first, and applying requires the token that preview returned
 - **Clickable URLs** — all responses include direct links to assets, domains, and communities in Collibra
 - **AI Use Case assessments** — retrieve assessments linked to any AI Use Case asset by its UUID; read full Q&A content, create new assessments, and submit them
 - **Structured tool output** — every tool ships an MCP `outputSchema` and returns `structuredContent` alongside the human-readable text, so structured-aware clients can parse responses directly without re-parsing JSON out of the text block
@@ -64,8 +69,8 @@ The Star Wars source is **opt-in** (set `enabled: true` under the optional `exte
 
 | Tool | Description |
 |------|-------------|
-| `get_instances` | List the Collibra instances configured in `config.json` — call this first, every other tool requires an `instance_name` |
-| `get_asset_types` | List all asset type definitions (Data Set, Column, Table, etc.) |
+| `get_instances` | List the Collibra instances configured in `config.json` and whether each is read-only — call this first, every other tool requires an `instance_name`. `include_capabilities=true` adds each instance's version and optional features |
+| `get_asset_types` | List asset types (Data Set, Column, Table, etc.), optionally filtered by name, public ID or product |
 | `get_asset_statuses` | List all workflow statuses and their UUIDs (Candidate, Accepted, Deprecated, etc.) |
 | `get_communities` | List communities with automatic hierarchy building |
 | `get_domains` | List domains, optionally filtered by community |
@@ -109,7 +114,7 @@ The Star Wars source is **opt-in** (set `enabled: true` under the optional `exte
 |------|-------------|
 | `create_community` | Create or find a community / sub-community — idempotent *(write)* |
 | `create_domain` | Create or find a domain inside a community — idempotent *(write)* |
-| `create_relation` | Create a typed relationship between two assets — idempotent *(write)* |
+| `create_relation` | Create a typed relationship between two assets, by relation type UUID or role name — idempotent *(write)* |
 | `create_asset_type` | Create an asset type in the operating model — idempotent *(write)* |
 | `create_relation_type` | Create a relation type in the operating model — idempotent *(write)* |
 | `create_attribute_type` | Create an attribute type (characteristic) in the operating model — idempotent *(write)* |
@@ -195,6 +200,23 @@ Cache the operating model once and use these tools for customer-agnostic guidanc
 | `bulk_delete_relations` | Delete multiple relations permanently (preview → confirm) *(write)* |
 | `edit_asset` | Apply multiple typed edits to one asset in one call: attribute ops, property changes, relation ops, tag add, responsibility assign/unassign *(write)* |
 
+### User Administration
+
+Works with Basic or session auth (no OAuth or Collibra AI needed). Users, groups and roles are disabled, never deleted. Every write is previewed first and can be reverted with `undo_write`.
+
+| Tool | Description |
+|------|-------------|
+| `get_user_access` | One user's profile, groups, global roles and permissions, resource responsibilities (direct or via groups) and license type |
+| `find_user_groups` | Find groups by name or by member, optionally with their members |
+| `find_roles` | Find global/resource roles by name, granted permission or holder; list known permission names |
+| `find_responsibilities` | Who holds which role where — by owner (incl. their groups), role or resource |
+| `access_review` | Administrators, disabled accounts that still own things, never-activated accounts, empty groups, unused roles, license-type counts |
+| `manage_users` | Create (bulk, with groups), update, enable, disable users *(write)* |
+| `manage_user_groups` | Create/rename groups, add/remove members, set a user's groups *(write)* |
+| `manage_roles` | Create roles, change name/description/permissions, enable/disable *(write)* |
+| `manage_responsibilities` | Assign or remove global and resource roles for users and groups, in bulk *(write)* |
+| `user_lifecycle` | Onboard (create + groups + roles), clone another user's access, offboard (hand over responsibilities, remove access, disable) *(write)* |
+
 ### Write Operations
 
 | Tool | Description |
@@ -225,7 +247,7 @@ Cache the operating model once and use these tools for customer-agnostic guidanc
 | `bulk_delete_assets` | Delete multiple assets permanently (preview → confirm) |
 | `bulk_delete_relations` | Delete multiple relations permanently (preview → confirm) |
 
-> All write tools use a **preview/confirm** pattern — call with `confirm=false` (default) to see what will change, then `confirm=true` to apply.
+> Write tools with a `confirm` parameter use a **preview/confirm** pattern — call with `confirm=false` (default) to see what will change, then repeat the call with `confirm=true` and `preview_token` set to the `previewToken` the preview returned. Create tools without a `confirm` parameter (for example `create_relation`, `create_domain`) apply immediately.
 
 ## Quick Start
 
@@ -264,7 +286,51 @@ Copy `config.example.json` to `config.json` and add your Collibra instances:
 }
 ```
 
-You can add multiple instances and reference them by name when calling any tool.
+You can add multiple instances and reference them by name when calling any tool. `config.example.json` points at [config.schema.json](config.schema.json), so editors offer completion and descriptions for every setting; a value of the wrong type stops startup, and an unrecognised key is reported.
+
+### Where Configuration Comes From
+
+The server uses the first of these it finds:
+
+1. the file named by `COLLIBRA_CONFIG_PATH` (it must exist)
+2. `config.json` in the working directory
+3. `config.json` in the user configuration directory: `%APPDATA%\woffles-mcp` on Windows, `~/.config/woffles-mcp` elsewhere
+4. environment variables, for a single instance
+
+The environment variables use the names Collibra's own `chip` server uses:
+
+| Variable | Purpose |
+|----------|---------|
+| `COLLIBRA_MCP_API_URL` | Collibra URL (required) |
+| `COLLIBRA_MCP_API_USR`, `COLLIBRA_MCP_API_PWD` | Account every call runs as. Without them, callers supply their own over HTTP (passthrough). |
+| `COLLIBRA_MCP_READ_ONLY` | `false` to enable write tools. Anything else, or unset, is read-only. |
+| `COLLIBRA_MCP_INSTANCE_NAME` | Instance name used in tool calls (default `Collibra`) |
+| `COLLIBRA_MCP_API_CA_FILE`, `COLLIBRA_MCP_API_PROXY`, `COLLIBRA_MCP_API_SKIP_TLS_VERIFY` | Custom CA file, proxy, and (development only) skipping certificate checks |
+
+### Per-Instance Settings
+
+| Setting | Default | Purpose |
+|---------|---------|---------|
+| `readOnly` | `false` | Write tools refuse this instance, even when the server as a whole is writable |
+| `proxy` | none | HTTP(S) proxy for this instance. Otherwise `HTTP_PROXY`, `HTTPS_PROXY` and `NO_PROXY` apply. |
+| `timeoutMs` | 60000 | How long to wait for a Collibra response |
+| `maxRetries` | 2 | Retries for read requests that Collibra throttled (429) or briefly could not serve (502, 503, 504). Writes are never retried. |
+
+### Preview Tokens
+
+A tool with a `confirm` parameter returns a `previewToken` from its preview. Applying it means repeating the same call with `confirm=true` and `preview_token` set to that token. The token is tied to the tool and its arguments and expires after `previewToken.ttlSeconds` (default 900), so a change cannot be applied without first being previewed. Set `previewToken.secret` (a secret reference) only when several server processes must accept each other's tokens.
+
+### Feature Detection
+
+Not every instance has every Collibra feature. The first time a tool that needs technical lineage, Semantic Blueprint, assessments, data contracts, classification or GraphQL is used on an instance, the server checks that the feature's API answers and remembers the result. A tool whose feature is missing is refused with the reason instead of a raw 401 or 404. A permission error never blocks a tool. `get_instances` with `include_capabilities=true` shows each instance's version and features. Set `"capabilityChecks": false` to turn the checks off, or `"hideUnavailableTools": true` (single instance only) to also leave such tools out of the tool list.
+
+### HTTP Mode and Shared Deployment
+
+`--http[=port]`, `COLLIBRA_MCP_HTTP_PORT` or `"http": { "enabled": true }` serves MCP over streamable HTTP instead of stdio. By default it listens on localhost only. [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) covers running one shared server inside your network, where each caller signs in with their own Collibra username and password.
+
+### Claude Desktop Extension
+
+`npm run pack:mcpb` builds `build/woffles-collibra-<version>.mcpb`. Opening that file in Claude Desktop installs the server and asks for the Collibra URL, username, password and whether to stay read-only; the password is kept in the operating system's secure storage. It configures one instance. For several instances, use a configuration file instead.
 
 ### Authentication & TLS (FedRAMP / Self-Hosted)
 
@@ -305,7 +371,7 @@ Enable a local, tamper-evident audit trail with `"audit": { "enabled": true }`. 
 
 Every write call is logged, preview or applied. Each entry records the time, instance, Collibra user, tool, arguments (secrets masked, long values truncated), outcome and duration. Each entry is SHA-256 chained to the previous one, so edits, deletions and reordering are detectable. `get_audit_log` with `verify=true` checks the chain.
 
-Before an applied update, the affected assets' properties and attributes are snapshotted, and created asset IDs are recorded. `undo_write` uses this to revert a write after a preview. Point a SIEM at the JSONL file for central retention. Each server process should have its own audit file.
+Before an applied update, the affected assets' properties and attributes are snapshotted, and created asset IDs are recorded. The user-administration write tools record the exact REST calls that reverse their change. `undo_write` uses this to revert a write after a preview. Point a SIEM at the JSONL file for central retention. Each server process should have its own audit file.
 
 ### Compliance Mode (FedRAMP)
 
@@ -332,10 +398,12 @@ Compliance mode also forces the audit trail on, including reads unless `audit.lo
 
 ### `readOnly` Mode
 
+Instances can also set their own `"readOnly": true`. Write tools then stay listed (another instance is writable) but refuse that instance, previews included.
+
 | Value | behavior |
 |-------|-----------|
 | `true` (default) | Write tools are **hidden from the AI** — they do not appear in the tool list and cannot be called |
-| `false` | All tools are available (83 advertised + 18 legacy), including the 32 write tools |
+| `false` | All tools are available (84 advertised + 18 legacy), including 32 write tools (25 advertised, 7 legacy) |
 
 Set `"readOnly": false` only when you personally need to make changes, then switch back to `true` when done.
 
@@ -407,16 +475,20 @@ registered the same way.
 | [INSTALL.md](INSTALL.md) | Full installation and MCP client configuration |
 | [docs/CLAUDE_DESKTOP_SETUP.md](docs/CLAUDE_DESKTOP_SETUP.md) | Claude Desktop integration step-by-step |
 | [docs/TOOLS_REFERENCE.md](docs/TOOLS_REFERENCE.md) | Detailed parameter reference for all tools, including the legacy-name mapping |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Running one shared server over HTTP, with each caller's own Collibra credentials |
+| [config.schema.json](config.schema.json) | Every configuration setting, with descriptions |
 
 ## Project Structure
 
 ```
 ├── src/
-│   ├── index.ts                          # MCP server entry point
+│   ├── index.ts                          # Process entry point (stdio or HTTP)
+│   ├── server.ts                         # createServer(config): builds the MCP server
+│   ├── http.ts                           # Streamable HTTP transport (passthrough auth, health check)
 │   ├── config.ts                         # Configuration loader
 │   ├── types.ts                          # TypeScript type definitions
 │   ├── tools/
-│   │   ├── index.ts                              # Tool registry (101 tools, 18 legacy-hidden)
+│   │   ├── index.ts                              # Tool registry (112 tools, 18 legacy-hidden)
 │   │   ├── get-asset-types.ts                    # Asset type definitions
 │   │   ├── get-communities.ts                    # Community hierarchy
 │   │   ├── get-domains.ts                        # Domain listing
@@ -489,13 +561,26 @@ registered the same way.
 │   │   ├── search-subject.ts                     # Federated search across Collibra + Star Wars API
 │   │   ├── get-content-usage.ts                  # Usage Analytics: content visits (summary/trend/top)
 │   │   ├── get-user-usage.ts                     # Usage Analytics: user adoption (active/top/retention)
-│   │   └── get-asset-usage.ts                    # Usage Analytics: single-asset visits + top visitors
-│   │   # (tool registry index.ts registers all 101 tools)
+│   │   ├── get-asset-usage.ts                    # Usage Analytics: single-asset visits + top visitors
+│   │   ├── get-user-access.ts                    # One user's groups, roles, responsibilities, license
+│   │   ├── find-user-groups.ts / find-roles.ts / find-responsibilities.ts  # User-admin lookups
+│   │   ├── manage-users.ts / manage-user-groups.ts / manage-roles.ts / manage-responsibilities.ts  # User admin (write)
+│   │   ├── user-lifecycle.ts                     # Onboard / clone access / offboard (write)
+│   │   └── access-review.ts                      # Admins, orphaned ownership, empty groups, licenses
+│   │   # (tool registry index.ts registers all 112 tools)
 │   └── utils/
 │       ├── collibra-client.ts            # REST + GraphQL client (Basic + session auth) with URL helpers
 │       ├── usage-analytics.ts            # Usage Analytics API helpers (dates, filters, pivots)
 │       ├── swapi-client.ts               # Minimal client for the public Star Wars API
 │       ├── operating-model-cache.ts      # Local operating model snapshot store
+│       ├── auth.ts                       # Auth providers, TLS, proxy, timeouts (undici)
+│       ├── request-context.ts            # Per-call abort signal and caller credentials
+│       ├── name-resolution.ts            # Names → UUIDs (asset types, domains, statuses, attributes, roles, users)
+│       ├── principals.ts                 # Users, groups, roles, owners, responsibilities: resolution + guards
+│       ├── responsibility-ops.ts         # Assign/remove responsibilities in bulk, with inverse calls for undo
+│       ├── capabilities.ts               # Per-instance feature detection
+│       ├── preview-token.ts              # Tokens tying an applied write to its preview
+│       ├── config-schema.ts              # Configuration shape checks from config.schema.json
 │       └── tool-result.ts                # `ok` / `okPretty` helpers for structuredContent
 ├── config.example.json                   # Configuration template
 ├── package.json
@@ -504,7 +589,7 @@ registered the same way.
 
 ## Prerequisites
 
-- **Node.js** 18+
+- **Node.js** 20.18.1 or later
 - Access to a Collibra instance with valid credentials
 - An MCP-compatible AI client (Claude Desktop, VS Code with Copilot, etc.)
 

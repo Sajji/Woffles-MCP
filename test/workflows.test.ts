@@ -9,6 +9,7 @@ import type { AddressInfo } from 'net';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { withPreviewToken } from './helpers/preview.js';
 import { clearWorkflowDefinitionCache } from '../src/utils/workflows.js';
 
 const USER_DEF = '1d000000-0000-0000-0000-000000000001';
@@ -110,7 +111,7 @@ beforeEach(() => {
 });
 
 const call = async (name: string, args: object) =>
-  (await registry.executeTool(name, { instance_name: 'Mock', ...args })).structured as any;
+  (await registry.executeTool(name, withPreviewToken(registry, name, { instance_name: 'Mock', ...args }))).structured as any;
 const posts = (path: string) => requests.filter((r) => r.method === 'POST' && r.path === path);
 
 describe('find_workflow_definitions', () => {

@@ -10,6 +10,7 @@ import type { AddressInfo } from 'net';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { withPreviewToken } from './helpers/preview.js';
 
 const A = 'aaaaaaaa-0000-0000-0000-000000000001';
 const B = 'bbbbbbbb-0000-0000-0000-000000000002';
@@ -20,7 +21,7 @@ const BROKEN = 'eeeeeeee-0000-0000-0000-000000000500';
 const MISSING = 'ffffffff-0000-0000-0000-000000000404';
 const DATE_TYPE = 'da7e0000-0000-0000-0000-000000000000';
 const MULTI_TYPE = '3a170000-0000-0000-0000-000000000000';
-const REQ_TYPE = 'aeq00000-0000-0000-0000-000000000000';
+const REQ_TYPE = 'aec00000-0000-0000-0000-000000000000';
 const ASSET_TYPE = 'a55e7000-0000-0000-0000-000000000000';
 const DOMAIN = 'd0000000-0000-0000-0000-000000000000';
 
@@ -208,7 +209,8 @@ afterAll(async () => {
 
 beforeEach(resetState);
 
-const call = async (name: string, args: object) => (await registry.executeTool(name, { instance_name: 'Mock', ...args })).structured as any;
+const call = async (name: string, args: object) =>
+  (await registry.executeTool(name, withPreviewToken(registry, name, { instance_name: 'Mock', ...args }))).structured as any;
 const sent = (method: string, path: string) => requests.filter((r) => r.method === method && r.path === path);
 
 describe('relation writes use relationTypeId, never typeId', () => {

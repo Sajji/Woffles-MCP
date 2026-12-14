@@ -1,6 +1,83 @@
 # Changelog
 
-## Unreleased — Workflow triggers
+## Unreleased — User administration
+
+### Added
+- **User administration tools.** All of them work with Basic or session auth (no OAuth, no Collibra AI).
+  - Read: `get_user_access` shows one user's groups, global roles and permissions, resource responsibilities and license type. `find_user_groups`, `find_roles` (search by name, by a permission a role grants, or by holder) and `find_responsibilities` answer who holds which role where.
+  - Write: `manage_users` creates (in bulk, with groups), updates, enables and disables users. `manage_user_groups` creates and renames groups, manages members and sets a user's groups. `manage_roles` creates roles, changes their permissions (added or removed one at a time, or replaced) and enables or disables them. `manage_responsibilities` assigns or removes global and resource roles in bulk.
+  - Workflows: `user_lifecycle` onboards a user (create, groups and roles in one plan), clones another user's access, or offboards a user: hand over responsibilities, remove access, disable. `access_review` reports administrators, disabled accounts that still own responsibilities, never-activated accounts, empty groups, unused roles and counts per license type.
+  - Users, groups and roles are never deleted: users and roles are disabled instead.
+  - Built-in guards: system groups and roles are refused. The service account cannot disable itself or remove its own administration rights. Previews warn when the account lacks `USER_ADMINISTRATION`, and report the license type of affected users.
+- **`undo_write` reverses user administration changes.** These tools record the REST calls that reverse their write in the audit entry, and `undo_write` replays them in order. If one of those calls fails, the later ones are skipped and reported. This keeps an offboard hand-over in place, for example, when re-assigning the old owner fails. Applied results carry `undo.seq`.
+
+### Fixed
+- **Users are found by email address.** Collibra's default user search leaves out the email field, so a user whose username differs from their email could not be resolved by email in any tool that takes a user.
+
+### Changed
+- `edit_asset` resolves roles and owners through the new shared `src/utils/principals.ts`. Behaviour is unchanged.
+
+## 10.0.0 — Preview tokens, names instead of UUIDs, feature detection, shared deployment
+
+### Breaking
+- **`confirm=true` now needs a preview token.** Every tool with a `confirm` parameter returns a `previewToken` from its preview. Applying means repeating the same call with `confirm=true` and `preview_token` set to that token. A call without it, with changed arguments, or after the token expires (15 minutes by default) is refused before anything reaches Collibra. Scripts that send `confirm=true` directly must preview first.
+- **Node.js 20.18.1 or later is required** (was 18). The HTTP client moved from `node-fetch` to `undici`.
+- **`limit` above a tool's real maximum is rejected** instead of being silently reduced. Twelve tools described a lower maximum than their schema allowed, for example `list_assessments` (50) and `search_lineage_entities` (100).
+- **An attribute key that is not a UUID is treated as an attribute name** in `bulk_create_assets`.
+
+### Added
+- **Names instead of UUIDs in write tools.**
+  - `bulk_create_assets`: `asset_type` (name or public ID), `domain`, `status`, and attribute names as keys of `attributes`
+  - `edit_asset`: `attribute_name`, `relation_role`, and a status name as the value of a `statusId` change
+  - `create_relation`, `bulk_create_relations`: `relation_role`; the asset types of the two assets pick the relation type, including types defined on a supertype
+  - An unknown or ambiguous name creates nothing and lists the candidates. UUID arguments work as before.
+- **Move an asset to another domain** with `edit_asset`: `update_property` with property `domainId` and a domain UUID or name. `undo_write` moves it back.
+- **Users by username, email address or full name** wherever a tool takes a user: `edit_asset` responsibilities, `edit_assessment` owner and assignees, `create_assessment` and `retake_assessment` owner, `find_workflow_tasks`, `find_comments`, `find_ratings`, `get_activities`. A name several users share is refused with each of them listed.
+- **`get_asset_types` filters**: `name`, `public_id`, `product`. Filtered results also carry the public ID, product and parent type.
+- **Per-instance `readOnly`.** Write tools refuse a read-only instance, previews included, while other instances stay writable. `get_instances` reports the flag per instance.
+- **Feature detection.** Technical lineage, Semantic Blueprint, assessments, data contracts, data classes, classification matches and GraphQL are each probed once per instance with the request their own tools make, and the result is cached. A tool whose feature is missing is refused with the reason. A permission error never blocks a tool. `get_instances` with `include_capabilities=true` reports version and features. New settings: `capabilityChecks` (default true) and `hideUnavailableTools` (default false, single instance only).
+- **Transport.** A timeout on every Collibra request (`timeoutMs`, default 60 seconds), retries with backoff for read requests answered 429, 502, 503 or 504 (`maxRetries`, default 2; writes are never retried), proxy support (`proxy`, or `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`), and cancellation: when the client cancels a tool call, its Collibra requests stop.
+- **Per-user identity over HTTP.** `"http": { "auth": "passthrough" }` uses each request's HTTP Basic credentials for that request's Collibra calls and records the caller in the audit log. Instances then need no stored account.
+- **Shared deployment.** `http.host`, `http.tls`, `http.tlsTerminatedByProxy`, `http.allowedHosts`, `http.allowedOrigins`, `http.maxBodyBytes`, `GET /healthz`, graceful shutdown, a Dockerfile, a Compose sample and `docs/DEPLOYMENT.md`. Listening beyond localhost is refused without authentication and TLS.
+- **Configuration.**
+  - One instance can be configured from environment variables: `COLLIBRA_MCP_API_URL`, `COLLIBRA_MCP_API_USR`, `COLLIBRA_MCP_API_PWD` and friends (the names Collibra's `chip` uses). Read-only unless `COLLIBRA_MCP_READ_ONLY=false`.
+  - `config.json` is also looked for in the user configuration directory. A configuration file always takes precedence over the environment.
+  - `config.schema.json` describes every setting. A value of the wrong type stops startup; an unrecognised key is reported.
+- **Claude Desktop extension.** `npm run pack:mcpb` builds a `.mcpb` bundle that asks for the Collibra URL, username, password and read-only choice.
+- **`createServer(config)`** in `src/server.ts` builds the MCP server from a configuration object, with no config file or environment variable.
+- `package.json`: `bin`, `files`, `engines`, `repository`.
+
+### Changed
+- All Collibra calls go through one request function. `restCall`, `sessionRestCall`, `restCallWithBody` and `graphqlQuery` keep their signatures and error messages.
+- Session auth logs in again on 401. On 403 it does so only when the session is more than five minutes old; before, every permission denial cost a login and a duplicate request.
+- Cursor paging falls back to offset paging only when the cursor request is answered 400 or 404. A 403 or 500 is now reported instead of being retried as offset paging.
+- `restPaginate` fails, rather than exhausting memory, when a listing exceeds 100,000 items.
+- An HTML page returned to a write request gets the same clear message as for a read.
+- `get_asset_types` reads from a per-instance cache (10 minutes), cleared when an asset type is created through this server.
+- Tool error payloads no longer echo the call's arguments.
+- The HTTP listener caps the request body (4 MiB by default).
+
+### Fixed
+- `get_asset_types` described output it did not return and told the model to always call it first.
+- Comments in `collibra-client.ts` that described per-client caches, and a lineage comment detached from its constant.
+
+### Verified live (read tools and previews only; nothing was written)
+- Production (2026.11) and Sandbox (2026.10): REST, search, GraphQL, session login for Usage Analytics, and Sandbox's `insecure` TLS path all work on the new transport.
+- Both instances report technical lineage and Semantic Blueprint as unavailable; the lineage tools are refused from cache in a few milliseconds, and the other feature families run normally.
+- `get_asset_types` on Production: 338 types, `name="business term"` returns one with its detail.
+- Sandbox previews by name resolve asset type, domain, status and attribute; unknown names list candidates; `confirm=true` with a wrong token is refused.
+- Users resolve by full name and by username on Sandbox.
+
+### Not verified
+- The container image was not built: Docker was not running on the development machine.
+- The `.mcpb` bundle builds and passes manifest validation, and the server extracted from it runs, but it was not installed into Claude Desktop.
+- Proxy routing is covered by tests of which dispatcher is chosen, not by traffic through a real proxy.
+
+### Tests
+- New: `http-core`, `server`, `write-guardrails`, `name-resolution`, `capabilities`, `http`, `config`. `auth` gained timeout, cancellation, proxy and per-caller cases.
+- `write-integrity` used an attribute type ID that was not a valid UUID; it is now valid hex.
+
+## 10.0.0 — Workflow triggers
 
 Collibra has two kinds of workflow: ones a user starts, and ones Collibra starts when an event happens (`startEvents`, e.g. `ASSET_STATUS_CHANGED`). The tools now tell them apart, so the AI starts the first kind directly and triggers the second through the change that causes the event.
 
@@ -32,7 +109,7 @@ Collibra has two kinds of workflow: ones a user starts, and ones Collibra starts
 ### Tests
 - `test/workflows.test.ts`: trigger classification and filters, the start guardrails (no POST when blocked or refused), `find_workflow_instances` query parameters and field mapping, and `workflowsTriggered` on `edit_asset` (shown, omitted, and a failed lookup).
 
-## Unreleased — Operating-model cache (Review plan, Phase 6)
+## 10.0.0 — Operating-model cache (Review plan, Phase 6)
 
 ### Fixed
 - **Model tools now handle supertypes.** Most relation types are defined on a supertype. On Production, 13 of Column's 19 relation types come from Data Element or Data Asset rather than Column itself.
@@ -58,7 +135,7 @@ Collibra has two kinds of workflow: ones a user starts, and ones Collibra starts
 ### Tests
 - `test/operating-model.test.ts`: atomic save and in-memory copy, `baseUrl` scoping, staleness, subtype-aware validation and path-finding, patching after model writes, `roleDirection`, and summary families when the root type is absent.
 
-## Unreleased — Token efficiency (Review plan, Phase 5)
+## 10.0.0 — Token efficiency (Review plan, Phase 5)
 
 ### Changed
 - **Responses are now much smaller.** Measured on Production before and after this change:
@@ -104,7 +181,7 @@ Collibra has two kinds of workflow: ones a user starts, and ones Collibra starts
   - responsibilities are compact
   - `tools/list` uses `format: "uuid"`, a single `instance_name` description, no placeholder output schemas and no "Optional:" prefixes
 
-## Unreleased — Tool consolidation (Review plan, Phase 4)
+## 10.0.0 — Tool consolidation (Review plan, Phase 4)
 
 Overlapping tools were merged into fewer, broader tools. **No tool was removed.** The 18 superseded ("legacy") names are still callable with their original arguments, but `tools/list` no longer shows them. Add `"listLegacyTools": true` to `config.json` to show them again; they are then labelled `[Legacy — prefer …]`. The mapping is in `docs/TOOLS_REFERENCE.md` under "Consolidated tools and legacy names".
 
@@ -153,7 +230,7 @@ Overlapping tools were merged into fewer, broader tools. **No tool was removed.*
   - `get_assessment` works with an Assessment Review ID
   - `push_data_contract_manifest` handles `init` mode and requires a manifest in `push` mode
 
-## Unreleased — Internal consolidation (Review plan, Phase 3)
+## 10.0.0 — Internal consolidation (Review plan, Phase 3)
 
 No tools were added, removed or renamed, and `tools/list` is unchanged. Results were compared before and after on Production and Sandbox across 80 read calls: every successful result is identical.
 
@@ -172,7 +249,7 @@ No tools were added, removed or renamed, and `tools/list` is unchanged. Results 
   - every existing value is covered, not just the first
 - Net source size: about 1,000 fewer lines (17,395 → 16,380).
 
-## Unreleased — Read-tool fixes (Review plan, Phase 2)
+## 10.0.0 — Read-tool fixes (Review plan, Phase 2)
 
 ### Fixed
 - **`find_workflow_tasks`: the user and business-item filters returned every task.** The tool sent `businessItemIds`/`userIds`, which the API ignores. The parameter names are now `businessItemId`/`userId`. `businessItemId` also has no effect unless `businessItemType` is sent with it, so the tool now adds it (`business_item_type`, default `ASSET`). Verified live: the filter now returns 1 task where it used to return all 20. Task fields are now read by their real names: `createTime`, `owner`, `candidateUsers`, `formKeyAvailable` and `inError`.
@@ -217,7 +294,7 @@ No tools were added, removed or renamed, and `tools/list` is unchanged. Results 
 - `test/read-tools.test.ts`: parameter and field-mapping regressions. All 9 tests fail against the previous code.
 - `test/next-actions.test.ts`
 
-## Unreleased — Platform fixes (Review plan, Phase 1)
+## 10.0.0 — Platform fixes (Review plan, Phase 1)
 
 ### Fixed
 - **Failed calls are now reported as errors.** Most tools reported a failure as an ordinary result, so clients and agents could not tell a failed call from a successful one. The server now sets MCP `isError: true` whenever a tool's result describes a failure. Writes that were partly applied are marked `status: "partial"` and are not flagged as errors, so an agent can see what was applied and doesn't blindly retry. `failureMessage()` in `src/utils/tool-result.ts` decides this, and the audit log uses the same check.
@@ -264,7 +341,7 @@ No tools were added, removed or renamed, and `tools/list` is unchanged. Results 
   - GraphQL variables
   - descriptive HTTP errors
 
-## Unreleased — Write-integrity fixes (Review plan, Phase 0)
+## 10.0.0 — Write-integrity fixes (Review plan, Phase 0)
 
 ### Fixed
 - **Relation writes acted on the wrong relation type.** `GET /rest/2.0/relations` ignores `typeId` and only filters on `relationTypeId`. Because of this:
@@ -308,7 +385,7 @@ No tools were added, removed or renamed, and `tools/list` is unchanged. Results 
 - `test/multipart.test.ts`
 - Verified live on Sandbox and Production with a self-cleaning scratch community (20/20 checks on each).
 
-## Unreleased — Platform Hygiene (Roadmap Tier A, batch 1)
+## 10.0.0 — Platform Hygiene (Roadmap Tier A, batch 1)
 
 ### Added
 - **Pluggable, OAuth-free auth layer** (`src/utils/auth.ts`) for FedRAMP and self-hosted (CPSH) customers, who can't use OAuth. Each instance sets `auth.type`:
@@ -344,7 +421,7 @@ No tools were added, removed or renamed, and `tools/list` is unchanged. Results 
 - A config that fails validation is no longer cached as if it were valid, and startup now fails cleanly (`✗ Failed to load configuration`) instead of with an uncaught stack trace.
 - Lineage tools now return an actionable explanation when the lineage service rejects the user mapping (401 "Unauthorized User Token") instead of a bare `401 Unauthorized`. Diagnosis on a 2026.10 tenant: Basic and session auth both get this response, and Collibra's hosted MCP fails the same way. The cause is lineage provisioning on the instance, not credentials, so the message points admins at the actual fix.
 
-## Unreleased — Usage Analytics
+## 10.0.0 — Usage Analytics
 
 Three read-only tools for Collibra's **Usage Analytics** app data (`/apps/usage-analytics`), so agents can answer "what's being used, by whom, and how is adoption trending?" for any date range. 97 canonical tools + 3 aliases.
 

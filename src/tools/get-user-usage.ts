@@ -42,8 +42,9 @@ export const getUserUsageTool = {
       },
       limit: {
         type: 'number',
-        description: 'Max users for view="top" (default: 10, max: 100).',
+        description: 'Max users for view="top" (default: 10).',
         default: 10,
+        maximum: 100,
       },
       compare_previous_period: {
         type: 'boolean',

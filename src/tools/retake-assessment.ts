@@ -1,6 +1,7 @@
 import { okWithNext } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { clientFor } from './_context.js';
+import { userIdFor } from '../utils/name-resolution.js';
 import { ASSESSMENTS_BASE } from '../utils/assessments.js';
 
 export const retakeAssessmentTool = {
@@ -25,7 +26,7 @@ export const retakeAssessmentTool = {
       },
       owner_id: {
         type: 'string',
-        description: 'Optional: UUID of the Collibra user to set as the owner of the new retaken assessment. Defaults to the authenticated user.',
+        description: 'Optional: The Collibra user to set as the owner of the new retaken assessment (UUID, username, email address or full name). Defaults to the authenticated user.',
       },
       asset_id: {
         type: 'string',
@@ -47,7 +48,7 @@ export async function executeRetakeAssessment(args: any): Promise<ToolResult> {
   const { client } = clientFor(instance_name);
 
   const body: any = {};
-  if (owner_id) body.owner = { id: owner_id };
+  if (owner_id) body.owner = { id: await userIdFor(client, owner_id) };
   if (asset_id) body.asset = { id: asset_id };
 
   const response = await client.restCallWithBody<any>(

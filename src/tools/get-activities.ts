@@ -1,6 +1,7 @@
 import { withEnvelope } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { clientFor } from './_context.js';
+import { userIdFor } from '../utils/name-resolution.js';
 
 const CATEGORIES = [
   'ATTRIBUTE', 'ATTACHMENT', 'RELATION', 'COMMENT', 'STATUS', 'WORKFLOW',
@@ -28,7 +29,7 @@ export const getActivitiesTool = {
       },
       performed_by_user_id: {
         type: 'string',
-        description: 'Optional: UUID of the user who performed the activities.',
+        description: 'Optional: The user who performed the activities (UUID, username, email address or full name).',
       },
       categories: {
         type: 'array',
@@ -111,7 +112,7 @@ export async function executeGetActivities(args: any): Promise<ToolResult> {
 
   const qp = new URLSearchParams({ limit: String(Math.min(limit, 1000)), offset: String(offset) });
   if (context_id) qp.set('contextId', context_id);
-  if (performed_by_user_id) qp.set('performedByUserId', performed_by_user_id);
+  if (performed_by_user_id) qp.set('performedByUserId', await userIdFor(client, performed_by_user_id));
   for (const c of categories ?? []) qp.append('categories', c);
   for (const d of resource_discriminators ?? []) qp.append('resourceDiscriminators', d);
   if (start_date) qp.set('startDate', String(toEpochMs(start_date, 'start_date')));

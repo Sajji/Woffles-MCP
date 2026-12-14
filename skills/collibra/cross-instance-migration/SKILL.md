@@ -14,7 +14,7 @@ Copy or synchronize communities, domains, and assets between two configured Coll
 3. Read from the source: **`get_communities`** / **`get_domains`** / **`query_assets`** (summary level first).
 4. Resolve target UUIDs: **`resolve_model_term`** / **`get_domain_types`** / **`get_asset_statuses`** against the TARGET instance.
 5. Create structure on the target: **`create_community`** → **`create_domain`** (both idempotent by name).
-6. Create assets: **`bulk_create_assets`** with `skip_existing=true` (preview, then confirm).
+6. Create assets: **`bulk_create_assets`** with `skip_existing=true` (preview, then confirm with the preview's `previewToken` as `preview_token`).
 7. Record provenance with **`add_mapping`** — external_system_id = a stable migration tag (e.g. `"woffles-migration-<source>"`), external_entity_id = the SOURCE asset UUID, mapped_resource_id = the TARGET asset UUID. This makes re-runs idempotent and auditable.
 8. On re-runs, check **`find_mappings`** first to skip already-migrated items.
 9. Recreate relations with **`bulk_create_relations`** (translate both endpoint UUIDs via the mappings).

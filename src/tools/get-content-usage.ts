@@ -44,8 +44,9 @@ export const getContentUsageTool = {
       },
       limit: {
         type: 'number',
-        description: 'Max items for view="top" (default: 10, max: 100).',
+        description: 'Max items for view="top" (default: 10).',
         default: 10,
+        maximum: 100,
       },
       compare_previous_period: {
         type: 'boolean',

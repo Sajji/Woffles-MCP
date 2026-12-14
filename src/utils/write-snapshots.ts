@@ -3,13 +3,15 @@
  *
  * Undo covers what can be restored faithfully through Core REST:
  *   - asset core properties (name, displayName, status) and every attribute
- *     type's values, for tools that update existing assets; and
- *   - deletion of assets a create tool made.
- * Relations, tags, responsibilities and deletions are recorded for forensics
- * but are not reverted automatically.
+ *     type's values, for tools that update existing assets;
+ *   - deletion of assets a create tool made; and
+ *   - the inverse REST calls a tool reports for its own write (users, groups,
+ *     roles and responsibilities): see {@link inverseOpsOf}.
+ * Relations, tags, asset responsibilities and deletions are recorded for
+ * forensics but are not reverted automatically.
  */
 import type { CollibraClient } from './collibra-client.js';
-import type { AssetSnapshot, AuditEntry } from './audit.js';
+import type { AssetSnapshot, AuditEntry, InverseOp } from './audit.js';
 
 /** Max assets snapshotted per call; larger bulk writes are logged without full snapshots. */
 export const MAX_SNAPSHOT_ASSETS = 500;
@@ -50,9 +52,25 @@ export function createdAssetIds(tool: string, structured: unknown): string[] {
   return uuids(CREATED_ASSETS[tool]?.(structured) ?? []);
 }
 
+const INVERSE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+
+/**
+ * The inverse REST calls a tool put in its applied result under `_undo`. Only
+ * Core REST paths are accepted. The field is internal: auditedExecute moves it
+ * into the audit entry and removes it from what the client sees.
+ */
+export function inverseOpsOf(structured: unknown): InverseOp[] {
+  const ops = (structured as any)?._undo;
+  if (!Array.isArray(ops)) return [];
+  return ops.filter(
+    (o: any): o is InverseOp =>
+      o && INVERSE_METHODS.has(o.method) && typeof o.path === 'string' && o.path.startsWith('/rest/2.0/') && typeof o.description === 'string',
+  );
+}
+
 export function isUndoable(entry: AuditEntry): boolean {
   if (entry.kind !== 'write' || entry.mode !== 'apply' || entry.outcome !== 'success') return false;
-  return (RESTORABLE.has(entry.tool) && !!entry.before?.length) || !!entry.createdAssetIds?.length;
+  return (RESTORABLE.has(entry.tool) && !!entry.before?.length) || !!entry.createdAssetIds?.length || !!entry.inverseOps?.length;
 }
 
 /**
@@ -111,11 +129,16 @@ const sameValues = (a: unknown[] = [], b: unknown[] = []) =>
   JSON.stringify(a.map(String).sort()) === JSON.stringify(b.map(String).sort());
 
 export interface RestoreAction {
-  assetId: string;
-  action: 'set_attribute_values' | 'change_properties' | 'delete_created_asset';
+  assetId?: string;
+  action: 'set_attribute_values' | 'change_properties' | 'delete_created_asset' | 'rest_call';
   typeId?: string;
   from?: unknown;
   to?: unknown;
+  /** For rest_call: the recorded inverse call. */
+  method?: InverseOp['method'];
+  path?: string;
+  body?: unknown;
+  description?: string;
 }
 
 /** Compute the actions that bring each asset back to its snapshot (diff against current state). */
@@ -139,8 +162,9 @@ export async function planRestore(client: CollibraClient, entry: AuditEntry): Pr
       if (now.name !== before.name) props.name = before.name;
       if ((now.displayName ?? null) !== (before.displayName ?? null)) props.displayName = before.displayName;
       if (before.statusId && now.statusId !== before.statusId) props.statusId = before.statusId;
+      if (before.domainId && now.domainId !== before.domainId) props.domainId = before.domainId;
       if (Object.keys(props).length) {
-        actions.push({ assetId: before.id, action: 'change_properties', from: { name: now.name, displayName: now.displayName, statusId: now.statusId }, to: props });
+        actions.push({ assetId: before.id, action: 'change_properties', from: { name: now.name, displayName: now.displayName, statusId: now.statusId, domainId: now.domainId }, to: props });
       }
       const b = valuesByType(before.attributes);
       const n = valuesByType(now.attributes);
@@ -158,24 +182,42 @@ export async function planRestore(client: CollibraClient, entry: AuditEntry): Pr
   for (const id of entry.createdAssetIds ?? []) {
     actions.push({ assetId: id, action: 'delete_created_asset' });
   }
+  for (const op of entry.inverseOps ?? []) {
+    actions.push({ action: 'rest_call', method: op.method, path: op.path, ...(op.body !== undefined ? { body: op.body } : {}), description: op.description });
+  }
+  if (entry.inverseOps?.length) {
+    notes.push('These calls reverse the original write as recorded; changes made since by anyone to the same users, groups, roles or responsibilities are overwritten.');
+  }
   return { actions, notes };
 }
 
 export async function applyRestore(client: CollibraClient, actions: RestoreAction[]): Promise<{ applied: number; errors: string[] }> {
   const errors: string[] = [];
   let applied = 0;
-  const deletes = actions.filter((a) => a.action === 'delete_created_asset').map((a) => a.assetId);
+  const deletes = actions.filter((a) => a.action === 'delete_created_asset').map((a) => a.assetId!);
+  // Recorded inverse calls depend on each other (re-assign before removing the hand-over), so the
+  // first failure stops the rest rather than leaving resources without an owner.
+  let restCallFailed = false;
   for (const a of actions) {
+    if (a.action === 'rest_call' && restCallFailed) {
+      errors.push(`rest_call ${a.description}: skipped because an earlier undo step failed.`);
+      continue;
+    }
     try {
       if (a.action === 'change_properties') {
-        await client.restCallWithBody(`/rest/2.0/assets/${encodeURIComponent(a.assetId)}`, 'PATCH', { id: a.assetId, ...(a.to as object) });
+        await client.restCallWithBody(`/rest/2.0/assets/${encodeURIComponent(a.assetId!)}`, 'PATCH', { id: a.assetId, ...(a.to as object) });
         applied++;
       } else if (a.action === 'set_attribute_values') {
-        await client.restCallWithBody(`/rest/2.0/assets/${encodeURIComponent(a.assetId)}/attributes`, 'PUT', { typeId: a.typeId, values: a.to });
+        await client.restCallWithBody(`/rest/2.0/assets/${encodeURIComponent(a.assetId!)}/attributes`, 'PUT', { typeId: a.typeId, values: a.to });
+        applied++;
+      } else if (a.action === 'rest_call') {
+        await client.restCallWithBody(a.path!, a.method!, a.body);
         applied++;
       }
     } catch (error) {
-      errors.push(`${a.action} ${a.assetId}${a.typeId ? ` (${a.typeId})` : ''}: ${(error as Error).message}`);
+      if (a.action === 'rest_call') restCallFailed = true;
+      const target = a.action === 'rest_call' ? a.description : `${a.assetId}${a.typeId ? ` (${a.typeId})` : ''}`;
+      errors.push(`${a.action} ${target}: ${(error as Error).message}`);
     }
   }
   if (deletes.length) {

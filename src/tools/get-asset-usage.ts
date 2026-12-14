@@ -32,8 +32,9 @@ export const getAssetUsageTool = {
       },
       visitor_limit: {
         type: 'number',
-        description: 'Max top visitors to return (default: 10, max: 100).',
+        description: 'Max top visitors to return (default: 10).',
         default: 10,
+        maximum: 100,
       },
     },
     required: ['instance_name'],

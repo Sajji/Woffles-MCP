@@ -1,13 +1,71 @@
-import type { RequestInit, Response } from 'node-fetch';
+import { setTimeout as sleep } from 'node:timers/promises';
 import type { CollibraInstance } from '../types.js';
-import { authFetch, getAuthProvider, resolveAuthType, type AuthProvider } from './auth.js';
+import {
+  authFetch,
+  describeFetchError,
+  getAuthProvider,
+  networkErrorCode,
+  resolveAuthType,
+  type AuthProvider,
+  type RequestInit,
+  type Response,
+} from './auth.js';
 import { toRichTextValue } from './markdown.js';
+import { currentContext } from './request-context.js';
 
 /**
  * Maximum page size accepted by Collibra Core REST 2.0 list endpoints.
  * Requests with `limit` above this return HTTP 400. Verified on prod v17.259.
  */
 export const MAX_REST_PAGE_SIZE = 1000;
+
+/**
+ * Ceiling on what restPaginate will collect. Far above any operating-model or
+ * per-asset listing; a query that exceeds it fails instead of exhausting
+ * memory or silently returning part of the result.
+ */
+export const MAX_PAGINATED_ITEMS = 100_000;
+
+function assertWithinPaginationCap(count: number, path: string): void {
+  if (count > MAX_PAGINATED_ITEMS) {
+    throw new Error(`${path} returned more than ${MAX_PAGINATED_ITEMS} items. Narrow the request with filters.`);
+  }
+}
+
+/** Collibra is throttling or briefly unavailable: worth repeating a read. */
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+/** The connection dropped before a response arrived. */
+const RETRYABLE_NETWORK_CODES = new Set(['ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'EAI_AGAIN', 'UND_ERR_SOCKET']);
+const DEFAULT_MAX_RETRIES = 2;
+const RETRY_BASE_DELAY_MS = 500;
+const MAX_RETRY_DELAY_MS = 10_000;
+
+/** Wait before the next attempt: Collibra's Retry-After when given, else exponential backoff. */
+function retryDelayMs(response: Response | undefined, attempt: number): number {
+  const header = response?.headers.get('retry-after');
+  if (header) {
+    const seconds = Number(header);
+    const ms = Number.isFinite(seconds) ? seconds * 1000 : Date.parse(header) - Date.now();
+    if (Number.isFinite(ms)) return Math.min(Math.max(ms, 0), MAX_RETRY_DELAY_MS);
+  }
+  return Math.min(RETRY_BASE_DELAY_MS * 2 ** attempt, MAX_RETRY_DELAY_MS) + Math.floor(Math.random() * 100);
+}
+
+interface RequestOptions {
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  headers?: Record<string, string>;
+  body?: string;
+  /** Authenticate differently from the instance default (session-only APIs). */
+  provider?: AuthProvider;
+  /** Safe to repeat: retried when Collibra throttles or the connection drops. */
+  idempotent?: boolean;
+  /** Treat an empty 2xx body as `{}` (write endpoints that answer with no content). */
+  emptyAsObject?: boolean;
+  /** What failed, for a non-2xx answer (e.g. "REST API call failed"). */
+  failure: string;
+  /** Prefix naming the call and its URL, added to every error. */
+  describe: (url: string) => string;
+}
 
 /**
  * Map a Collibra attribute-type discriminator (e.g. "StringAttributeType",
@@ -42,12 +100,6 @@ const CURSOR_CAPABLE_PATHS = new Set([
 ]);
 
 /**
- * The lineage gateway answers 401 "Unauthorized User Token" when it accepts
- * the request but cannot map the user to a lineage-service token. Verified on
- * a 2026.10 tenant: Basic and session auth both fail, and Collibra's hosted
- * MCP fails identically, so the cause is instance provisioning, not the client.
- */
-/**
  * Error thrown for a non-2xx Collibra response. Carries the HTTP status so
  * callers can distinguish "not found" (404) from permission/server failures
  * instead of parsing the message text.
@@ -70,6 +122,12 @@ function wrapError(prefix: string, error: unknown): Error {
   return error instanceof CollibraHttpError ? new CollibraHttpError(message, error.status) : new Error(message);
 }
 
+/**
+ * The lineage gateway answers 401 "Unauthorized User Token" when it accepts
+ * the request but cannot map the user to a lineage-service token. Verified on
+ * a 2026.10 tenant: Basic and session auth both fail, and Collibra's hosted
+ * MCP fails identically, so the cause is instance provisioning, not the client.
+ */
 export const LINEAGE_UNAVAILABLE_MESSAGE =
   'Technical lineage is not available for this user on this instance (lineage service returned 401 "Unauthorized User Token"). ' +
   'Credentials are valid; the lineage service rejected the user mapping. Ask a Collibra admin to confirm that technical lineage is ' +
@@ -88,6 +146,8 @@ const MODEL_CACHE_TTL_MS = 10 * 60 * 1000;
 interface InstanceCaches {
   relationTypes: { at: number; map: Promise<Map<string, any>> } | null;
   attributeTypes: Map<string, { at: number; type: any | null }>;
+  assetTypes: { at: number; list: Promise<any[]> } | null;
+  statuses: { at: number; list: Promise<any[]> } | null;
 }
 const instanceCaches = new Map<string, InstanceCaches>();
 
@@ -95,7 +155,7 @@ function cachesFor(instance: CollibraInstance): InstanceCaches {
   const key = `${instance.name}|${instance.baseUrl}`;
   let c = instanceCaches.get(key);
   if (!c) {
-    c = { relationTypes: null, attributeTypes: new Map() };
+    c = { relationTypes: null, attributeTypes: new Map(), assetTypes: null, statuses: null };
     instanceCaches.set(key, c);
   }
   return c;
@@ -112,8 +172,7 @@ export function clearModelCaches(instance?: CollibraInstance): void {
  * `userMessage` when the body is JSON, and explains HTML bodies (typically a
  * login page or a feature that isn't available on this instance/version).
  */
-async function errorFromResponse(response: Response, context: string): Promise<CollibraHttpError> {
-  const body = await response.text().catch(() => '');
+function errorFromResponse(response: Response, body: string, context: string): CollibraHttpError {
   const contentType = response.headers.get('content-type') ?? '';
   let detail = '';
   if (/json/i.test(contentType) || body.trimStart().startsWith('{')) {
@@ -139,22 +198,21 @@ async function errorFromResponse(response: Response, context: string): Promise<C
 }
 
 /**
- * Parse a successful response as JSON. A 200 with an HTML body (e.g. an SSO or
- * login page, or an app route that doesn't exist on this version) gets a clear
- * message instead of "Unexpected token '<'".
+ * Parse a successful response body as JSON. A 200 with an HTML body (e.g. an
+ * SSO or login page, or an app route that doesn't exist on this version) gets
+ * a clear message instead of "Unexpected token '<'".
  */
-async function parseJson<T>(response: Response): Promise<T> {
-  const text = await response.text();
+function parseJson<T>(text: string, status: number): T {
   try {
     return JSON.parse(text) as T;
   } catch {
     if (/^\s*</.test(text)) {
       throw new CollibraHttpError(
         'The server returned an HTML page instead of JSON — the endpoint may not exist on this Collibra version, or the session is not authorized.',
-        response.status,
+        status,
       );
     }
-    throw new CollibraHttpError(`Invalid JSON in response: ${text.slice(0, 200)}`, response.status);
+    throw new CollibraHttpError(`Invalid JSON in response: ${text.slice(0, 200)}`, status);
   }
 }
 
@@ -166,11 +224,6 @@ export class CollibraClient {
   constructor(instance: CollibraInstance) {
     this.instance = instance;
     this.auth = getAuthProvider(instance, resolveAuthType(instance));
-  }
-
-  /** Send a request to this instance using its configured auth + TLS settings. */
-  private send(url: string, init: RequestInit = {}, provider: AuthProvider = this.auth): Promise<Response> {
-    return authFetch(this.instance, url, init, provider);
   }
 
   /**
@@ -193,125 +246,118 @@ export class CollibraClient {
     });
   }
 
-  /**
-   * Make a REST API call to Collibra
-   */
+  /** GET a Core REST endpoint. Repeated automatically on a throttled or briefly unavailable Collibra. */
   async restCall<T>(endpoint: string): Promise<T> {
-    endpoint = this.clampLimit(endpoint);
-    const url = `${this.instance.baseUrl}${endpoint}`;
-    
-    try {
-      const response = await this.send(url, {
-        method: 'GET',
-        headers: { 'Content-Type': 'application/json' },
-      });
-
-      if (!response.ok) {
-        if (response.status === 401 && endpoint.startsWith('/technical_lineage_resource')) {
-          const body = await response.clone().text().catch(() => '');
-          if (body.includes('Unauthorized User Token')) {
-            throw new CollibraHttpError(LINEAGE_UNAVAILABLE_MESSAGE, 401);
-          }
-        }
-        throw await errorFromResponse(response, 'REST API call failed');
-      }
-
-      return await parseJson<T>(response);
-    } catch (error) {
-      throw wrapError(`Failed to call Collibra REST API at ${url}`, error);
-    }
+    return this.request<T>(this.clampLimit(endpoint), {
+      headers: { 'Content-Type': 'application/json' },
+      idempotent: true,
+      failure: 'REST API call failed',
+      describe: (url) => `Failed to call Collibra REST API at ${url}`,
+    });
   }
 
   /**
    * GET using a browser-style session (cookie + X-CSRF-TOKEN) instead of Basic
    * auth. Required by internal app APIs such as Usage Analytics
    * (`/rest/usageAnalytics*`), which reject Basic auth with 403. Logs in
-   * lazily, reuses the session, and re-authenticates once on 401/403.
+   * lazily, reuses the session, and re-authenticates once when it has expired.
    */
   async sessionRestCall<T>(endpoint: string): Promise<T> {
-    const url = `${this.instance.baseUrl}${endpoint}`;
-    try {
-      // Always session auth (these APIs reject Basic); re-login on 401/403 is handled by authFetch.
-      const response = await this.send(
-        url,
-        { method: 'GET', headers: { Accept: 'application/json' } },
-        getAuthProvider(this.instance, 'session'),
-      );
-      if (!response.ok) {
-        throw await errorFromResponse(response, 'Session API call failed');
-      }
-      return await parseJson<T>(response);
-    } catch (error) {
-      throw wrapError(`Failed to call Collibra session API at ${url}`, error);
-    }
+    return this.request<T>(endpoint, {
+      headers: { Accept: 'application/json' },
+      provider: getAuthProvider(this.instance, 'session'),
+      idempotent: true,
+      failure: 'Session API call failed',
+      describe: (url) => `Failed to call Collibra session API at ${url}`,
+    });
   }
 
   /**
    * Make a REST API call with a request body (POST, PATCH, PUT, DELETE).
    * DELETE with a body is required by Collibra's `/.../bulk` endpoints which
-   * accept an array of UUIDs to remove in a single round trip.
+   * accept an array of UUIDs to remove in a single round trip. Never retried:
+   * a write that may have been applied must not be sent twice.
    */
   async restCallWithBody<T>(endpoint: string, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE', body: any): Promise<T> {
-    endpoint = this.clampLimit(endpoint);
-    const url = `${this.instance.baseUrl}${endpoint}`;
-
-    try {
-      const response = await this.send(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-
-      if (!response.ok) {
-        throw await errorFromResponse(response, 'REST API call failed');
-      }
-
-      const text = await response.text();
-      if (!text) return {} as T;
-      return JSON.parse(text) as T;
-    } catch (error) {
-      throw wrapError(`Failed to call Collibra REST API (${method}) at ${url}`, error);
-    }
+    return this.request<T>(this.clampLimit(endpoint), {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      emptyAsObject: true,
+      failure: 'REST API call failed',
+      describe: (url) => `Failed to call Collibra REST API (${method}) at ${url}`,
+    });
   }
 
   /**
    * Make a GraphQL query to Collibra
    */
   async graphqlQuery<T>(query: string, variables?: Record<string, any>): Promise<T> {
-    const url = `${this.instance.baseUrl}/graphql/knowledgeGraph/v1`;
-    
+    const describe = (url: string) => `Failed to execute GraphQL query at ${url}`;
+    const endpoint = '/graphql/knowledgeGraph/v1';
+    const result = await this.request<any>(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, variables: variables || {} }),
+      idempotent: true,
+      failure: 'GraphQL query failed',
+      describe,
+    });
+    if (result.errors) {
+      throw new Error(`${describe(`${this.instance.baseUrl}${endpoint}`)}: GraphQL errors: ${JSON.stringify(result.errors)}`);
+    }
+    return result as T;
+  }
+
+  /**
+   * The single path every Collibra call takes: auth, TLS, proxy, timeout and
+   * cancellation come from authFetch; this adds retries for repeatable
+   * requests and turns failures into descriptive errors.
+   */
+  private async request<T>(endpoint: string, options: RequestOptions): Promise<T> {
+    const url = `${this.instance.baseUrl}${endpoint}`;
     try {
-      const response = await this.send(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query,
-          variables: variables || {},
-        }),
-      });
-
+      const response = await this.sendWithRetry(
+        url,
+        { method: options.method ?? 'GET', headers: options.headers, body: options.body },
+        options.provider ?? this.auth,
+        options.idempotent === true,
+      );
+      const body = await response.text();
       if (!response.ok) {
-        throw await errorFromResponse(response, 'GraphQL query failed');
+        if (response.status === 401 && endpoint.startsWith('/technical_lineage_resource') && body.includes('Unauthorized User Token')) {
+          throw new CollibraHttpError(LINEAGE_UNAVAILABLE_MESSAGE, 401);
+        }
+        throw errorFromResponse(response, body, options.failure);
       }
-
-      const result = await parseJson<any>(response);
-      
-      if (result.errors) {
-        throw new Error(
-          `GraphQL errors: ${JSON.stringify(result.errors)}`
-        );
-      }
-
-      return result as T;
+      if (!body && options.emptyAsObject) return {} as T;
+      return parseJson<T>(body, response.status);
     } catch (error) {
-      throw wrapError(`Failed to execute GraphQL query at ${url}`, error);
+      throw wrapError(options.describe(url), describeFetchError(error, this.instance));
+    }
+  }
+
+  private async sendWithRetry(url: string, init: RequestInit, provider: AuthProvider, idempotent: boolean): Promise<Response> {
+    const maxRetries = idempotent ? (this.instance.maxRetries ?? DEFAULT_MAX_RETRIES) : 0;
+    for (let attempt = 0; ; attempt++) {
+      let response: Response | undefined;
+      try {
+        response = await authFetch(this.instance, url, init, provider);
+        if (attempt >= maxRetries || !RETRYABLE_STATUSES.has(response.status)) return response;
+      } catch (error) {
+        if (attempt >= maxRetries || !RETRYABLE_NETWORK_CODES.has(networkErrorCode(error) ?? '')) throw error;
+      }
+      const delay = retryDelayMs(response, attempt);
+      await response?.body?.cancel().catch(() => undefined);
+      await sleep(delay, undefined, { signal: currentContext().signal });
     }
   }
 
   /**
    * Fetch every page of a Core REST list endpoint and return the concatenated
    * `results`. Page size is clamped to MAX_REST_PAGE_SIZE. Pass query params as
-   * an object (do NOT include limit/offset — they are managed here).
+   * an object (do NOT include limit/offset — they are managed here). Fails
+   * rather than truncates when the result exceeds MAX_PAGINATED_ITEMS.
    *
    * @example
    *   const domains = await client.restPaginate('/rest/2.0/domains', { communityId });
@@ -322,34 +368,18 @@ export class CollibraClient {
     pageSize: number = MAX_REST_PAGE_SIZE,
   ): Promise<T[]> {
     const size = Math.min(pageSize, MAX_REST_PAGE_SIZE);
-    if (CURSOR_CAPABLE_PATHS.has(path)) {
-      return this.restPaginateCursor<T>(path, params, size);
-    }
-    const out: T[] = [];
-    let offset = 0;
-    for (;;) {
-      const qp = new URLSearchParams({ ...params, limit: String(size), offset: String(offset) });
-      const resp = await this.restCall<{ results?: T[] }>(`${path}?${qp.toString()}`);
-      const page = resp.results ?? [];
-      out.push(...page);
-      if (page.length < size) break;
-      offset += size;
-    }
-    return out;
+    return CURSOR_CAPABLE_PATHS.has(path)
+      ? this.restPaginateCursor<T>(path, params, size)
+      : this.restPaginateOffset<T>(path, params, size);
   }
 
   /**
-   * Cursor-based variant of {@link restPaginate} for endpoints where Collibra
-   * deprecated `offset` (assets, attributes, communities, domains,
-   * complexRelations). Falls back to offset paging if the first cursor request
-   * fails (older Collibra versions).
+   * Cursor-based paging for endpoints where Collibra deprecated `offset`
+   * (assets, attributes, communities, domains, complexRelations). Falls back to
+   * offset paging only when the first request is rejected as a bad request or
+   * unknown endpoint (older Collibra versions); any other failure is reported.
    */
-  async restPaginateCursor<T = any>(
-    path: string,
-    params: Record<string, string> = {},
-    pageSize: number = MAX_REST_PAGE_SIZE,
-  ): Promise<T[]> {
-    const size = Math.min(pageSize, MAX_REST_PAGE_SIZE);
+  private async restPaginateCursor<T>(path: string, params: Record<string, string>, size: number): Promise<T[]> {
     const out: T[] = [];
     let cursor = '';
     for (;;) {
@@ -358,26 +388,20 @@ export class CollibraClient {
       try {
         resp = await this.restCall<{ results?: T[]; nextCursor?: string }>(`${path}?${qp.toString()}`);
       } catch (err) {
-        if (out.length === 0) {
-          // Cursor unsupported on this instance — fall back to offset paging.
-          return this.restPaginateOffset<T>(path, params, size);
-        }
+        const cursorUnsupported = err instanceof CollibraHttpError && (err.status === 400 || err.status === 404);
+        if (out.length === 0 && cursorUnsupported) return this.restPaginateOffset<T>(path, params, size);
         throw err;
       }
       const page = resp.results ?? [];
       out.push(...page);
+      assertWithinPaginationCap(out.length, path);
       if (!resp.nextCursor || page.length === 0) break;
       cursor = resp.nextCursor;
     }
     return out;
   }
 
-  /** Offset paging without the cursor upgrade — fallback for old instances. */
-  private async restPaginateOffset<T = any>(
-    path: string,
-    params: Record<string, string>,
-    size: number,
-  ): Promise<T[]> {
+  private async restPaginateOffset<T>(path: string, params: Record<string, string>, size: number): Promise<T[]> {
     const out: T[] = [];
     let offset = 0;
     for (;;) {
@@ -385,6 +409,7 @@ export class CollibraClient {
       const resp = await this.restCall<{ results?: T[] }>(`${path}?${qp.toString()}`);
       const page = resp.results ?? [];
       out.push(...page);
+      assertWithinPaginationCap(out.length, path);
       if (page.length < size) break;
       offset += size;
     }
@@ -421,8 +446,8 @@ export class CollibraClient {
    *
    * IMPORTANT: `/rest/2.0/relations` embeds only `{ id }` on the `type` object —
    * it does NOT carry role/coRole/sourceType/targetType. This helper joins each
-   * relation against a lazily-built (once per client) relation-type map so
-   * callers get the full context without a second lookup.
+   * relation against the instance's cached relation-type map so callers get the
+   * full context without a second lookup.
    */
   async getAssetRelations(
     assetId: string,
@@ -454,8 +479,9 @@ export class CollibraClient {
   }
 
   /**
-   * Fetch (and cache per-client) a single attribute type by UUID. Returns null
-   * on 404/permission errors so callers can degrade gracefully.
+   * Fetch a single attribute type by UUID, cached per instance for
+   * MODEL_CACHE_TTL_MS. Returns null on 404/permission errors so callers can
+   * degrade gracefully.
    */
   async getAttributeType(typeId: string): Promise<any | null> {
     const cache = cachesFor(this.instance).attributeTypes;
@@ -499,8 +525,8 @@ export class CollibraClient {
   }
 
   /**
-   * Lazily fetch and cache all relation types keyed by id. Cached for the life
-   * of this client instance since the operating model rarely changes mid-run.
+   * Fetch all relation types keyed by id, cached per instance for
+   * MODEL_CACHE_TTL_MS since the operating model rarely changes mid-run.
    */
   async getRelationTypeMap(): Promise<Map<string, any>> {
     const caches = cachesFor(this.instance);
@@ -517,6 +543,32 @@ export class CollibraClient {
       if (caches.relationTypes === entry) caches.relationTypes = null;
     });
     return map;
+  }
+
+  /** Every asset type (id, name, publicId, parent), cached per instance for MODEL_CACHE_TTL_MS. */
+  getAssetTypeList(): Promise<any[]> {
+    return this.cachedList('assetTypes', () =>
+      this.restPaginate<any>('/rest/2.0/assetTypes', { sortField: 'NAME', sortOrder: 'ASC' }),
+    );
+  }
+
+  /** Every status (id, name), cached per instance for MODEL_CACHE_TTL_MS. */
+  getStatusList(): Promise<any[]> {
+    return this.cachedList('statuses', () => this.restPaginate<any>('/rest/2.0/statuses', { sortField: 'NAME', sortOrder: 'ASC' }));
+  }
+
+  /** A model listing shared by every client of the instance; the promise is cached so concurrent callers share one fetch. */
+  private cachedList(slot: 'assetTypes' | 'statuses', fetchList: () => Promise<any[]>): Promise<any[]> {
+    const caches = cachesFor(this.instance);
+    const hit = caches[slot];
+    if (hit && Date.now() - hit.at < MODEL_CACHE_TTL_MS) return hit.list;
+    const list = fetchList();
+    const entry = { at: Date.now(), list };
+    caches[slot] = entry;
+    list.catch(() => {
+      if (caches[slot] === entry) caches[slot] = null;
+    });
+    return list;
   }
 
   /** Generate the Collibra UI URL for an asset */

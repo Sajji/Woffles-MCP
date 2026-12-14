@@ -19,7 +19,7 @@ export const getAuditLogTool = {
   inputSchema: {
     type: 'object',
     properties: {
-      limit: { type: 'number', description: 'Maximum entries to return, newest first. Default 20, max 500.', default: 20 },
+      limit: { type: 'number', description: 'Maximum entries to return, newest first. Default 20.', default: 20, maximum: 500 },
       tool: { type: 'string', description: 'Only entries for this tool name, e.g. "edit_asset".' },
       instance_name: { type: 'string', description: 'Only entries for this configured Collibra instance name.' },
       writes_only: { type: 'boolean', description: 'Only applied writes and undos (skip previews and reads). Default false.', default: false },

@@ -1,0 +1,28 @@
+# Shared deployment behind a TLS-terminating reverse proxy.
+#
+#   1. Copy config.shared.example.json to config.shared.json and edit it.
+#   2. Set WOFFLES_PREVIEW_SECRET (any long random value) in the environment.
+#   3. docker compose up -d --build
+#
+# The port is published on localhost only: put your reverse proxy in front of
+# it, terminate TLS there, and forward the Authorization header unchanged.
+
+services:
+  woffles-mcp:
+    build: ..
+    image: woffles-mcp:local
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:3399:3399"
+    environment:
+      WOFFLES_PREVIEW_SECRET: ${WOFFLES_PREVIEW_SECRET:?set a long random value}
+    volumes:
+      - ./config.shared.json:/config/config.json:ro
+      # - ./agency-root-ca.pem:/config/agency-root-ca.pem:ro
+      - woffles-data:/var/lib/woffles-mcp
+
+volumes:
+  woffles-data: {}

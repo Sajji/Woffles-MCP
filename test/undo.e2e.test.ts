@@ -9,6 +9,7 @@ import type { AddressInfo } from 'net';
 import { mkdtempSync, rmSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
+import { withPreviewToken } from './helpers/preview.js';
 
 const DESC = '00000000-0000-0000-0000-000000003114';
 const ASSET = 'a0000000-0000-0000-0000-000000000001';
@@ -92,7 +93,8 @@ afterAll(async () => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-const call = async (name: string, args: object) => (await registry.executeTool(name, args)).structured as any;
+const call = async (name: string, args: object) =>
+  (await registry.executeTool(name, withPreviewToken(registry, name, args))).structured as any;
 
 describe('audited write + undo', () => {
   it('logs the audit file next to config.json by default', () => {

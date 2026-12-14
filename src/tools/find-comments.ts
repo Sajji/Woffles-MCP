@@ -1,6 +1,7 @@
 import { withEnvelope } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
 import { clientFor } from './_context.js';
+import { userIdFor } from '../utils/name-resolution.js';
 
 export const findCommentsTool = {
   name: 'find_comments',
@@ -22,7 +23,7 @@ export const findCommentsTool = {
       },
       user_id: {
         type: 'string',
-        description: 'Optional: UUID of the author — only comments created by this user.',
+        description: 'Optional: The author (UUID, username, email address or full name) — only comments created by this user.',
       },
       parent_id: {
         type: 'string',
@@ -83,7 +84,7 @@ export async function executeFindComments(args: any): Promise<ToolResult> {
     sortOrder: sort_order,
   });
   if (base_resource_id) qp.set('baseResourceId', base_resource_id);
-  if (user_id) qp.set('userId', user_id);
+  if (user_id) qp.set('userId', await userIdFor(client, user_id));
   if (parent_id) qp.set('parentId', parent_id);
   if (root_only !== undefined) qp.set('rootComment', String(root_only));
   if (resolved !== undefined) qp.set('resolved', String(resolved));

@@ -28,8 +28,9 @@ export const getLineageUpstreamTool = {
       },
       limit: {
         type: 'number',
-        description: 'Optional: Maximum relations per page (default: 20, max: 100)',
+        description: 'Optional: Maximum relations per page (default: 20)',
         default: 20,
+        maximum: 100,
       },
     },
     required: ['instance_name', 'entity_id'],

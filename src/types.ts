@@ -2,8 +2,13 @@
 export interface CollibraInstance {
   name: string;
   baseUrl: string;
-  username: string;
-  password: string;
+  /**
+   * The account requests run as. Optional only with `http.auth: "passthrough"`,
+   * where each caller supplies their own credentials; when both are set they
+   * are the fallback for calls that arrive without any.
+   */
+  username?: string;
+  password?: string;
   /** Development only: skip TLS certificate verification. Prefer `tls.caFile`. */
   insecure?: boolean;
   /** How requests authenticate. Default: `{ type: 'basic' }`. OAuth is intentionally not supported. */
@@ -15,6 +20,17 @@ export interface CollibraInstance {
     clientKeyFile?: string;
     clientKeyPassphrase?: string;
   };
+  /**
+   * HTTP(S) proxy for this instance, e.g. `http://proxy.agency.example:8080`.
+   * When unset, the HTTP_PROXY / HTTPS_PROXY / NO_PROXY environment variables apply.
+   */
+  proxy?: string;
+  /** How long to wait for a Collibra response, in milliseconds. Default: 60000. */
+  timeoutMs?: number;
+  /** Retries for read requests answered 429/502/503/504 or dropped mid-connection. Default: 2. */
+  maxRetries?: number;
+  /** When true, write tools refuse this instance even if the server as a whole is writable. */
+  readOnly?: boolean;
 }
 
 /**
@@ -49,7 +65,15 @@ export interface ExternalSourcesConfig {
 
 export interface CollibraConfig {
   instances: CollibraInstance[];
+  /** When true, no instance can be written to. Individual instances can also set `readOnly`. */
   readOnly?: boolean;
+  /**
+   * Preview tokens: applying a previewed write (confirm=true) must present the
+   * token its preview returned. `secret` (use a secret reference) lets several
+   * server processes accept each other's tokens; without it tokens are valid
+   * for the issuing process only. `ttlSeconds` defaults to 900.
+   */
+  previewToken?: { secret?: string; ttlSeconds?: number };
   /**
    * Optional allowlist of tool names to expose. When set and non-empty, ONLY
    * these tools are enabled (all others hidden). Takes precedence over
@@ -66,17 +90,47 @@ export interface CollibraConfig {
   /** Optional external skills directory (layout: <dir>/<namespace>/<name>/SKILL.md). */
   skillsDir?: string;
   /**
-   * Optional HTTP transport settings. When enabled the server listens on
-   * localhost (streamable HTTP) instead of stdio.
+   * Optional HTTP transport settings. When enabled the server speaks
+   * streamable HTTP instead of stdio. It listens on localhost unless `host`
+   * says otherwise.
    */
   http?: {
     enabled?: boolean;
     port?: number;
-    /** Optional bearer token clients must send (`Authorization: Bearer …`). Use a secret reference. */
+    /** Optional bearer token clients must send (`Authorization: Bearer …`). Use a secret reference. Not used with passthrough. */
     token?: string;
+    /** Interface to listen on. Default 127.0.0.1. Anything else requires authentication and TLS (`tls` or `tlsTerminatedByProxy`). */
+    host?: string;
+    /**
+     * Whose Collibra account tool calls run as. "server" (default): the
+     * account configured on the instance. "passthrough": the caller's own,
+     * taken from the `Authorization: Basic` header of each request.
+     */
+    auth?: 'server' | 'passthrough';
+    /** Host header values to accept besides the loopback names (e.g. the public name behind a reverse proxy). */
+    allowedHosts?: string[];
+    /** Browser origins to accept besides loopback origins. */
+    allowedOrigins?: string[];
+    /** Serve HTTPS directly with this certificate (PEM files). */
+    tls?: { certFile: string; keyFile: string; keyPassphrase?: string };
+    /** Declares that a reverse proxy in front of this server terminates TLS. */
+    tlsTerminatedByProxy?: boolean;
+    /** Largest request body accepted, in bytes. Default 4194304 (4 MiB). */
+    maxBodyBytes?: number;
   };
   /** When true, tool outputs are validated against their outputSchema (warn-only). */
   validateOutput?: boolean;
+  /**
+   * Refuse a tool up front when its instance is known to lack the feature it
+   * needs (technical lineage, Semantic Blueprint, assessments, …). Default
+   * true; set false to let every call through to Collibra.
+   */
+  capabilityChecks?: boolean;
+  /**
+   * Leave tools out of tools/list when the configured instance lacks their
+   * feature. Applies only when exactly one instance is configured. Default false.
+   */
+  hideUnavailableTools?: boolean;
   /**
    * Also advertise legacy (superseded) tools in tools/list. They are always
    * callable; by default they are hidden to keep the advertised surface small.

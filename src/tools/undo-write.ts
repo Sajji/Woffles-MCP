@@ -1,6 +1,6 @@
 import { ok, okPretty } from '../utils/tool-result.js';
 import type { ToolResult } from '../types.js';
-import { getAuditLog, getInstance } from '../config.js';
+import { getAuditLog, getInstance, isInstanceReadOnly } from '../config.js';
 import { CollibraClient } from '../utils/collibra-client.js';
 import { applyRestore, isUndoable, planRestore } from '../utils/write-snapshots.js';
 
@@ -9,9 +9,11 @@ export const undoWriteTool = {
   description:
     'Revert a write that this MCP server made earlier, using the pre-write snapshot stored in its audit log (see get_audit_log). ' +
     'Supported: restoring asset names, display names, statuses and attribute values changed by update_asset_description, ' +
-    'update_asset_attribute, bulk_update_asset_descriptions, bulk_update_asset_attributes and edit_asset; and deleting assets ' +
-    'created by create_asset, add_business_term and bulk_create_assets. Not reverted: relations, tags, responsibilities, ' +
-    'deletions, workflows, assessments and operating-model changes. ' +
+    'update_asset_attribute, bulk_update_asset_descriptions, bulk_update_asset_attributes and edit_asset; deleting assets ' +
+    'created by create_asset, add_business_term and bulk_create_assets; and reversing user administration changes made by ' +
+    'manage_users, manage_user_groups, manage_roles, manage_responsibilities and user_lifecycle (created users and roles are ' +
+    'disabled, not deleted). Not reverted: relations, tags, edit_asset responsibilities, deletions, workflows, assessments, ' +
+    'group creation and operating-model changes. ' +
     'The restore is computed against the CURRENT state, so later edits made by anyone to the same attributes are overwritten ' +
     'with the snapshot values. Review the preview with the user first. ' +
     'Two-step safety: confirm=false (default) returns the exact list of changes without writing; confirm=true applies them. ' +
@@ -55,7 +57,8 @@ export async function executeUndoWrite(args: any): Promise<ToolResult> {
       status: 'validation_error',
       message:
         `Audit entry ${args.seq} (${entry.tool}, ${entry.mode}, ${entry.outcome}) cannot be undone. Only successful applied writes ` +
-        'from update/edit tools with a pre-write snapshot, or create tools that recorded created asset IDs, are undoable.',
+        'from update/edit tools with a pre-write snapshot, create tools that recorded created asset IDs, or user administration ' +
+        'tools that recorded their inverse calls are undoable.',
     });
   }
   const alreadyUndone = log.readAll().find((e) => e.kind === 'undo' && e.undoes === entry.seq && e.mode === 'apply' && e.outcome === 'success');
@@ -64,6 +67,13 @@ export async function executeUndoWrite(args: any): Promise<ToolResult> {
   }
   if (!entry.instance) {
     return ok({ error: true, status: 'validation_error', message: `Audit entry ${entry.seq} has no instance recorded.` });
+  }
+  if (isInstanceReadOnly(entry.instance)) {
+    return ok({
+      error: true,
+      status: 'validation_error',
+      message: `Audit entry ${entry.seq} was made on instance "${entry.instance}", which is now read-only. Set "readOnly": false on the instance to undo it.`,
+    });
   }
 
   const client = new CollibraClient(getInstance(entry.instance));

@@ -35,8 +35,9 @@ export const searchLineageEntitiesTool = {
       },
       limit: {
         type: 'number',
-        description: 'Optional: Maximum results per page (default: 20, max: 100)',
+        description: 'Optional: Maximum results per page (default: 20)',
         default: 20,
+        maximum: 100,
       },
     },
     required: ['instance_name'],

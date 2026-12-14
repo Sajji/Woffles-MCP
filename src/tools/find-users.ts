@@ -7,8 +7,8 @@ export const findUsersTool = {
   description:
     'Find Collibra users by name fragment (searched across username, first name, last name, and email by default). ' +
     'Returns each user\'s UUID, username, full name, email, and enabled state. ' +
-    'Use this to resolve the user UUIDs needed by edit_asset set_responsibility, edit_assessment set_owner/set_assignees, ' +
-    'and get_activities performed_by_user_id.',
+    'Tools that take a user accept a username, email address or full name directly, so use this to search when you only ' +
+    'have part of a name, or to list the members of a group.',
   inputSchema: {
     type: 'object',
     properties: {
