@@ -97,7 +97,7 @@ Add the following (replace paths with your actual absolute paths):
 }
 ```
 
-Restart Claude Desktop. You should see the Collibra tools available — **59 tools** when `"readOnly": true`, or **84 tools** when `"readOnly": false` (plus 3 chip-compatible aliases in both cases).
+Restart Claude Desktop. You should see the Collibra tools available — **66 tools** when `"readOnly": true`, or **97 tools** when `"readOnly": false` (plus 3 chip-compatible aliases in both cases).
 
 ### VS Code (GitHub Copilot)
 

@@ -5,7 +5,7 @@ A [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server for Co
 ## Features
 
 - **Not just Collibra — a true multi-API federation layer.** A single MCP server can integrate *many* APIs, not only Collibra ones. It ships with the public [Star Wars API](https://www.swapi.tech) built in as a live proof point, so `search_subject` can answer a question from **every configured Collibra instance _and_ an external public API in one call**. Add your own REST APIs the same way. ([details below](#not-just-collibra-multi-api-federation))
-- **84 advertised tools** (plus 18 legacy names kept callable — see [Consolidated tools](docs/TOOLS_REFERENCE.md#consolidated-tools-and-legacy-names)) covering discovery, governance, semantic traversal, lineage, asset creation, operating model management, operating model intelligence, API catalog traversal, data classification, data contracts, assessments, workflows, comments, activities, ratings, usage analytics, tags, mappings, Output Module exports, context specifications, skills, bulk operations, write operations, multi-source federation (including the opt-in public Star Wars API), and a tamper-evident audit trail with undo
+- **97 advertised tools** (plus 3 chip-compatible aliases, and 18 legacy names kept callable — see [Consolidated tools](docs/TOOLS_REFERENCE.md#consolidated-tools-and-legacy-names)) covering discovery, governance, semantic traversal, lineage, asset creation, operating model management, operating model intelligence, API catalog traversal, data classification, data contracts, assessments, workflows, comments, activities, ratings, usage analytics, tags, mappings, Output Module exports, context specifications, skills, bulk operations, write operations, multi-source federation (including the opt-in public Star Wars API), and a tamper-evident audit trail with undo
 - **Multi-instance** support — connect to production, dev, and UAT simultaneously
 - **REST + GraphQL** — uses whichever Collibra API is best for each operation
 - **Full user name resolution** — responsibilities show real names and emails, not UUIDs
@@ -221,7 +221,85 @@ Works with Basic or session auth (no OAuth or Collibra AI needed). Users, groups
 | `manage_responsibilities` | Assign or remove global and resource roles for users and groups, in bulk *(write)* |
 | `user_lifecycle` | Onboard (create + groups + roles), clone another user's access, offboard (hand over responsibilities, remove access, disable) *(write)* |
 
+### Catalog Metadata Search
+
+| Tool | Description |
+|------|-------------|
+| `search_catalog_columns` | Find Column assets by description, data type, steward, or related business asset — filters keyword search can't express (Knowledge Graph GraphQL) |
+
+### Workflows
+
+| Tool | Description |
+|------|-------------|
+| `find_workflow_definitions` | List deployed workflow definitions — user- or event-triggered, start events, scope, enabled state |
+| `find_workflow_tasks` | List open workflow tasks, by title, business item, or assigned/claimable user |
+| `find_workflow_instances` | Find running or finished workflow instances, with errors, created assets, and open tasks |
+| `start_workflow_instance` | Start a user-triggered workflow on business items or globally; the preview reports blockers and missing form fields *(write)* |
+| `complete_workflow_task` | Complete an open workflow task (e.g. approve/reject); the preview shows the task-form fields *(write)* |
+
+### Collaboration & Activity
+
+| Tool | Description |
+|------|-------------|
+| `find_comments` | Find comments and replies on assets, domains, and communities |
+| `add_comment` | Add a comment or reply; Markdown is converted to HTML *(write)* |
+| `find_ratings` | User ratings (1–5 stars + review text) on assets, with an average for one asset |
+| `get_activities` | Collibra's activity stream — who changed what and when, by resource, user, category, or date range |
+
+### Usage Analytics
+
+| Tool | Description |
+|------|-------------|
+| `get_asset_view_stats` | Most-viewed assets (all users) or recently viewed assets (service account) |
+| `get_content_usage` | Visits to assets, domains, communities, dashboards, and diagrams over a date range: summary, trend, or top items |
+| `get_user_usage` | User adoption: active/inactive/new, top users, usage rate, retention, and license types |
+| `get_asset_usage` | One asset's all-time visits and unique visitors, visit trend, and top visitors |
+
+Usage Analytics tools other than `get_asset_view_stats` use Collibra's internal Usage Analytics APIs, which need session auth and the Usage Analytics app.
+
+### Tags, Mappings, Users & Complex Relations
+
+| Tool | Description |
+|------|-------------|
+| `find_tags` | List tags, optionally with the assets carrying each tag |
+| `find_mappings` | Find external-system mappings (external entity ID ↔ Collibra resource) |
+| `add_mapping` | Add an external-system mapping — idempotent by (system, entity) pair *(write)* |
+| `remove_mapping` | Remove a mapping by UUID or (system, entity) pair (preview → confirm) *(write)* |
+| `find_users` | Search users by a name fragment, or list a group's members |
+| `find_complex_relations` | Multi-leg relations connecting 3+ assets, with legs and attributes |
+
+### Output Module
+
+| Tool | Description |
+|------|-------------|
+| `export_output_module` | Run an Output Module TableViewConfig/ViewConfig query and return the results inline |
+
+### Skills
+
+| Tool | Description |
+|------|-------------|
+| `list_collibra_skills` | List the embedded workflow guides (plus any from `skillsDir`) |
+| `load_collibra_skill` | Load a skill guide by namespace and name before running that workflow |
+
+### Context Specifications (Semantic Blueprint)
+
+| Tool | Description |
+|------|-------------|
+| `list_context_specifications` | List Context Specifications, filtered by asset or asset type |
+| `get_context_specification` | Retrieve one Context Specification, including its full `mappingYaml` |
+
+### Audit Log Tools
+
+Available when auditing is enabled (see [Audit Trail & Undo](#audit-trail--undo)).
+
+| Tool | Description |
+|------|-------------|
+| `get_audit_log` | Read this server's own audit trail, newest first; `verify=true` checks the hash chain |
+| `undo_write` | Revert an earlier applied write by its audit `seq` (preview → confirm) *(write)* |
+
 ### Write Operations
+
+Every write tool, across all categories above. Write tools are hidden when `readOnly` is `true`.
 
 | Tool | Description |
 |------|-------------|
@@ -252,6 +330,17 @@ Works with Basic or session auth (no OAuth or Collibra AI needed). Users, groups
 | `edit_asset` | Multi-op edit on a single asset (attribute updates, property changes, relation ops, tag add, responsibility assign/unassign) |
 | `bulk_delete_assets` | Delete multiple assets permanently (preview → confirm) |
 | `bulk_delete_relations` | Delete multiple relations permanently (preview → confirm) |
+| `start_workflow_instance` | Start a user-triggered workflow (preview → confirm) |
+| `complete_workflow_task` | Complete an open workflow task (preview → confirm) |
+| `add_comment` | Add a comment or reply to a comment |
+| `add_mapping` | Add an external-system mapping (idempotent) |
+| `remove_mapping` | Remove an external-system mapping (preview → confirm) |
+| `manage_users` | Create, update, enable, or disable users (preview → confirm) |
+| `manage_user_groups` | Create/rename groups and manage members (preview → confirm) |
+| `manage_roles` | Create roles, change permissions, enable/disable (preview → confirm) |
+| `manage_responsibilities` | Assign or remove global and resource roles in bulk (preview → confirm) |
+| `user_lifecycle` | Onboard, clone access, or offboard a user (preview → confirm) |
+| `undo_write` | Revert an earlier applied write by audit `seq` (preview → confirm) |
 
 > Write tools with a `confirm` parameter use a **preview/confirm** pattern — call with `confirm=false` (default) to see what will change, then repeat the call with `confirm=true` and `preview_token` set to the `previewToken` the preview returned. Create tools without a `confirm` parameter (for example `create_relation`, `create_domain`) apply immediately.
 
@@ -408,8 +497,10 @@ Instances can also set their own `"readOnly": true`. Write tools then stay liste
 
 | Value | behavior |
 |-------|-----------|
-| `true` (default) | Write tools are **hidden from the AI** — they do not appear in the tool list and cannot be called |
-| `false` | All tools are available (84 advertised + 18 legacy), including 32 write tools (25 advertised, 7 legacy) |
+| `true` (default) | Write tools are **hidden from the AI** — they do not appear in the tool list and cannot be called. 66 read tools are advertised (plus 3 chip aliases) |
+| `false` | All tools are available (97 advertised + 18 legacy), including 38 write tools (31 advertised, 7 legacy) |
+
+Counts are for the defaults: `enabledTools` / `disabledTools`, `listLegacyTools` and `hideUnavailableTools` change what is listed.
 
 Set `"readOnly": false` only when you personally need to make changes, then switch back to `true` when done.
 
@@ -464,7 +555,8 @@ External sources are declared in the optional `externalSources` block of `config
 
 The Star Wars source is **opt-in** (disabled unless `enabled: true` is set). Leave it off in
 FedRAMP or other restricted-egress environments, since it calls a public internet API. When it
-is off, `search_star_wars` is not advertised and `search_subject` searches Collibra only. Two tools use it:
+is off, `search_subject` searches Collibra only and `search_star_wars` is never listed. (`search_star_wars`
+is a legacy tool, so even with the source on it is listed only when `"listLegacyTools": true`.) Two tools use it:
 
 | Tool | What it does |
 |------|--------------|
@@ -488,110 +580,38 @@ registered the same way.
 
 ```
 ├── src/
-│   ├── index.ts                          # Process entry point (stdio or HTTP)
-│   ├── server.ts                         # createServer(config): builds the MCP server
-│   ├── http.ts                           # Streamable HTTP transport (passthrough auth, health check)
-│   ├── config.ts                         # Configuration loader
-│   ├── types.ts                          # TypeScript type definitions
+│   ├── index.ts              # Process entry point (stdio or HTTP)
+│   ├── server.ts             # createServer(config): builds the MCP server
+│   ├── http.ts               # Streamable HTTP transport (passthrough auth, health check)
+│   ├── config.ts             # Configuration loader (file, user config dir, or env vars)
+│   ├── types.ts              # Shared TypeScript types
 │   ├── tools/
-│   │   ├── index.ts                              # Tool registry (115 tools, 18 legacy-hidden)
-│   │   ├── get-asset-types.ts                    # Asset type definitions
-│   │   ├── get-communities.ts                    # Community hierarchy
-│   │   ├── get-domains.ts                        # Domain listing
-│   │   ├── get-relation-types.ts                 # Relationship type discovery
-│   │   ├── search-assets-by-name.ts              # POST search with filters
-│   │   ├── query-assets.ts                       # GraphQL asset query
-│   │   ├── get-asset-by-id.ts                    # Full asset details (GraphQL)
-│   │   ├── get-asset-relations.ts                # Asset relations (GraphQL)
-│   │   ├── get-asset-responsibilities.ts         # Responsibilities with inheritance
-│   │   ├── get-attribute-types.ts                # Attribute type discovery
-│   │   ├── prepare-create-asset.ts               # Pre-flight check for asset creation
-│   │   ├── create-asset.ts                       # Create any asset (write)
-│   │   ├── prepare-add-business-term.ts          # Pre-flight check for business term
-│   │   ├── add-business-term.ts                  # Create a Business Term (write)
-│   │   ├── search-data-class.ts                  # Search Classification data classes
-│   │   ├── add-data-classification-match.ts      # Add classification match (write)
-│   │   ├── search-data-classification-match.ts   # Search classification matches
-│   │   ├── remove-data-classification-match.ts   # Remove classification match (write)
-│   │   ├── list-data-contract.ts                 # List data contracts
-│   │   ├── pull-data-contract-manifest.ts        # Download active manifest
-│   │   ├── push-data-contract-manifest.ts        # Upload manifest version (write)
-│   │   ├── get-table-semantics.ts                # Table → Column → DA → Measure
-│   │   ├── get-business-term-data.ts             # Term → DA → Column → Table
-│   │   ├── get-column-semantics.ts               # Column → DA → Business Term/Measure
-│   │   ├── get-measure-data.ts                   # Measure → DA → Column → Table
-│   │   ├── get-lineage-upstream.ts               # Upstream lineage
-│   │   ├── get-lineage-downstream.ts             # Downstream lineage
-│   │   ├── get-lineage-entity.ts                 # Lineage entity details
-│   │   ├── get-lineage-transformation.ts         # Transformation SQL/script
-│   │   ├── search-lineage-entities.ts            # Lineage entity search
-│   │   ├── search-lineage-transformations.ts     # Transformation search
-│   │   ├── list-assessments.ts                   # List assessments (filter by asset, status, template)
-│   │   ├── get-assessment.ts                     # Full assessment details + Q&A content
-│   │   ├── get-assessment-by-review.ts           # Lookup assessment by review asset UUID
-│   │   ├── list-assessment-templates.ts          # Browse assessment templates
-│   │   ├── get-assessment-template.ts            # Full template details
-│   │   ├── list-assessment-attachments.ts        # List attachments for an assessment
-│   │   ├── create-assessment.ts                  # Create assessment (write)
-│   │   ├── update-assessment.ts                  # Update assessment (write)
-│   │   ├── retake-assessment.ts                  # Retake assessment (write)
-│   │   ├── create-community.ts                   # Create community / sub-community (write)
-│   │   ├── create-domain.ts                      # Create domain in a community (write)
-│   │   ├── create-relation.ts                    # Create typed relation between assets (write)
-│   │   ├── create-asset-type.ts                  # Create asset type in operating model (write)
-│   │   ├── create-relation-type.ts               # Create relation type in operating model (write)
-│   │   ├── get-api-catalog.ts                    # REST API catalog traversal (API → Version → Endpoint → Operation)
-│   │   ├── get-asset-statuses.ts                 # List workflow statuses
-│   │   ├── get-domain-types.ts                   # List domain types
-│   │   ├── update-asset-description.ts           # Single description update
-│   │   ├── bulk-update-asset-descriptions.ts     # Bulk description update
-│   │   ├── update-asset-attribute.ts             # Single attribute update
-│   │   ├── bulk-update-asset-attributes.ts       # Bulk attribute update
-│   │   ├── refresh-operating-model.ts            # Crawl + cache operating model snapshot
-│   │   ├── get-operating-model-summary.ts        # Compact operating model digest
-│   │   ├── describe-asset-type.ts                # Full asset type description from cache
-│   │   ├── describe-domain-type.ts               # Domain type description from cache
-│   │   ├── resolve-model-term.ts                 # Fuzzy-resolve term to model elements
-│   │   ├── plan-asset-creation.ts                # Plan asset creation (no API calls)
-│   │   ├── find-traversal-path.ts                # Shortest relation path between asset types
-│   │   ├── validate-against-model.ts             # Pre-flight write validation
-│   │   ├── plan-write-operation.ts               # Write advisor — pick single/bulk/edit_asset
-│   │   ├── bulk-create-assets.ts                 # Bulk asset creation (write)
-│   │   ├── bulk-create-relations.ts              # Bulk relation creation (write)
-│   │   ├── bulk-delete.ts                        # Bulk asset + relation delete (write)
-│   │   ├── edit-asset.ts                         # Multi-op compound edit (write)
-│   │   ├── plan-write-operation.ts               # Write advisor — pick single/bulk/edit_asset
-│   │   ├── create-attribute-type.ts              # Create attribute type in operating model (write)
-│   │   ├── assign-attribute-to-asset-type.ts     # Assign attribute type to asset type (write)
-│   │   ├── search-star-wars.ts                   # Search the public Star Wars API (federation demo)
-│   │   ├── search-subject.ts                     # Federated search across Collibra + Star Wars API
-│   │   ├── get-content-usage.ts                  # Usage Analytics: content visits (summary/trend/top)
-│   │   ├── get-user-usage.ts                     # Usage Analytics: user adoption (active/top/retention)
-│   │   ├── get-asset-usage.ts                    # Usage Analytics: single-asset visits + top visitors
-│   │   ├── get-user-access.ts                    # One user's groups, roles, responsibilities, license
-│   │   ├── find-user-groups.ts / find-roles.ts / find-responsibilities.ts  # User-admin lookups
-│   │   ├── manage-users.ts / manage-user-groups.ts / manage-roles.ts / manage-responsibilities.ts  # User admin (write)
-│   │   ├── user-lifecycle.ts                     # Onboard / clone access / offboard (write)
-│   │   └── access-review.ts                      # Admins, orphaned ownership, empty groups, licenses
-│   │   # (tool registry index.ts registers all 115 tools)
+│   │   ├── index.ts          # Tool registry: every tool, chip aliases, legacy names, enable/disable rules
+│   │   ├── annotations.ts    # Which tools write, and their MCP annotation hints
+│   │   ├── _context.ts, _admin.ts  # Shared helpers for tools and user administration
+│   │   └── <tool-name>.ts    # One file per tool (e.g. get-asset-by-id.ts, edit-asset.ts)
 │   └── utils/
-│       ├── collibra-client.ts            # REST + GraphQL client (Basic + session auth) with URL helpers
-│       ├── usage-analytics.ts            # Usage Analytics API helpers (dates, filters, pivots)
-│       ├── swapi-client.ts               # Minimal client for the public Star Wars API
-│       ├── operating-model-cache.ts      # Local operating model snapshot store
-│       ├── auth.ts                       # Auth providers, TLS, proxy, timeouts (undici)
-│       ├── request-context.ts            # Per-call abort signal and caller credentials
-│       ├── name-resolution.ts            # Names → UUIDs (asset types, domains, statuses, attributes, roles, users)
-│       ├── principals.ts                 # Users, groups, roles, owners, responsibilities: resolution + guards
-│       ├── responsibility-ops.ts         # Assign/remove responsibilities in bulk, with inverse calls for undo
-│       ├── capabilities.ts               # Per-instance feature detection
-│       ├── preview-token.ts              # Tokens tying an applied write to its preview
-│       ├── config-schema.ts              # Configuration shape checks from config.schema.json
-│       └── tool-result.ts                # `ok` / `okPretty` helpers for structuredContent
-├── config.example.json                   # Configuration template
-├── package.json
-└── tsconfig.json
+│       ├── collibra-client.ts       # REST + GraphQL client with URL helpers
+│       ├── auth.ts                  # Basic/session auth, TLS, proxy, timeouts (undici)
+│       ├── capabilities.ts          # Per-instance feature detection
+│       ├── name-resolution.ts       # Names → UUIDs (types, domains, statuses, attributes, roles, users)
+│       ├── preview-token.ts         # Tokens tying an applied write to its preview
+│       ├── audit.ts, audited-execute.ts, write-snapshots.ts  # Audit trail and undo
+│       ├── secrets.ts, compliance.ts                        # Secret references, FedRAMP checks
+│       ├── operating-model-cache.ts # Local operating model snapshot store
+│       └── …                        # Assessments, workflows, principals, usage analytics, etc.
+├── skills/collibra/          # Embedded skills: assessments, cross-instance-migration, discovery-lineage, operating-model, workflows
+├── docs/                     # Tools reference, Claude Desktop setup, deployment, guides
+├── deploy/                   # Shared-server example config and docker-compose
+├── mcpb/                     # Claude Desktop extension manifest and build script
+├── test/                     # Vitest suites, fixtures, helpers
+├── config.example.json       # Configuration template
+├── config.schema.json        # Configuration schema
+├── Dockerfile
+└── package.json
 ```
+
+To add a tool, create `src/tools/<tool-name>.ts`, register it in `src/tools/index.ts`, add it to `WRITE_TOOL_HINTS` in `annotations.ts` if it writes, and document it in this README and [docs/TOOLS_REFERENCE.md](docs/TOOLS_REFERENCE.md) (`test/docs.test.ts` checks this).
 
 ## Prerequisites
 

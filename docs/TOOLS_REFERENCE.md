@@ -1,6 +1,6 @@
 # Tools Reference
 
-Complete reference for the tools provided by the Collibra MCP Server: 84 advertised tools, 3 chip-compatible aliases, and 18 legacy tools that remain callable (see below).
+Complete reference for the tools provided by the Collibra MCP Server: 97 advertised tools, 3 chip-compatible aliases, and 18 legacy tools that remain callable (see below).
 
 > **Chip-compatible aliases:** `list_asset_types`, `search_asset_keyword`, and `get_asset_details` are additive aliases for `get_asset_types`, `search_assets_by_name`, and `get_asset_by_id` respectively — for interoperability with the official Collibra [`chip`](https://github.com/collibra/chip) server. They behave identically to their canonical counterparts.
 
@@ -1738,11 +1738,19 @@ List tags, optionally with the assets carrying each tag.
 | `assets_per_tag` | No | Cap per tag (default 25) |
 | `limit` / `offset` | No | Pagination (default 100 / 0) |
 
-### find_mappings / add_mapping *(write)* / remove_mapping *(write)*
+### find_mappings
 
-External-system mappings: links between an external entity ID and a Collibra resource. `add_mapping` is idempotent by (system, entity) pair; `remove_mapping` uses preview/confirm and accepts a mapping UUID or the (system, entity) pair.
+Find external-system mappings: links between an external entity ID and a Collibra resource. Filter by `external_system_id`, `external_entity_id` or `mapped_resource_id`.
+
+### add_mapping *(write)*
+
+Add an external-system mapping. Idempotent by (system, entity) pair.
 
 Key parameters: `external_system_id`, `external_entity_id`, `mapped_resource_id` (+ optional `description`, `external_entity_url`).
+
+### remove_mapping *(write)*
+
+Remove a mapping (preview → confirm). Accepts a mapping UUID or the (system, entity) pair.
 
 ### find_users
 

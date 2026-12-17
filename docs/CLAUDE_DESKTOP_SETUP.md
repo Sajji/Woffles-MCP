@@ -154,7 +154,7 @@ When Claude Desktop starts, you should see your Collibra tools available:
 
 1. Start a new conversation
 2. Look for the tools icon or hammer icon
-3. You should see your Collibra tools — 59 in read-only mode or 84 with `"readOnly": false` (plus 3 chip-compatible aliases), for example:
+3. You should see your Collibra tools — 66 in read-only mode or 97 with `"readOnly": false` (plus 3 chip-compatible aliases), for example:
    - get_asset_types
    - query_assets
    - search_assets_by_name
@@ -174,7 +174,7 @@ When Claude Desktop starts, you should see your Collibra tools available:
 
 4. Try asking Claude: **"List all communities from my Production Collibra instance"**
 
-> **Note:** If `"readOnly": true` is set in your `config.json` (the default), the 25 write tools (such as `edit_asset`, `bulk_create_assets` and `bulk_update_asset_attributes`) will **not** appear in the list. This is intentional — it prevents the AI from making changes without your explicit authorisation. An instance marked `"readOnly": true` on its own is refused by write tools while other instances stay writable.
+> **Note:** If `"readOnly": true` is set in your `config.json` (the default), the 31 write tools (such as `edit_asset`, `bulk_create_assets` and `bulk_update_asset_attributes`) will **not** appear in the list. This is intentional — it prevents the AI from making changes without your explicit authorisation. An instance marked `"readOnly": true` on its own is refused by write tools while other instances stay writable.
 
 ---
 
@@ -382,7 +382,7 @@ You'll know it's working when:
 
 1. ✅ Claude Desktop starts without errors
 2. ✅ You see 🔌 or 🔨 icon showing available tools
-3. ✅ You can see the Collibra tools in the list (59 read-only, 84 with writes enabled)
+3. ✅ You can see the Collibra tools in the list (66 read-only, 97 with writes enabled)
 4. ✅ Claude responds to queries using your Collibra data
 5. ✅ Tool responses contain actual data from your instances
 

@@ -26,6 +26,14 @@
 ### Changed
 - `edit_asset` resolves roles and owners through the new shared `src/utils/principals.ts`. Behaviour is unchanged.
 
+### Documentation
+- **Tool counts and lists match the code again.** The documentation now gives the current counts: 97 advertised tools (66 read, 31 write), 3 chip aliases and 18 legacy tools, 38 write tools in all. It previously said 84 advertised and 59 read-only. This applies to the README, QUICKSTART, INSTALL, the Claude Desktop setup guide and the tools reference.
+  - The README now lists the 27 tools it was missing: workflows, comments, ratings, activities, usage analytics, tags, mappings, `find_users`, complex relations, Output Module, skills, context specifications, `search_catalog_columns`, `get_audit_log` and `undo_write`.
+  - Its Write Operations table now covers every write tool.
+  - The README Project Structure is now a short overview instead of a list of every file, which had fallen behind.
+  - The tools reference gives `find_mappings`, `add_mapping` and `remove_mapping` a section each.
+- New `test/docs.test.ts` fails when a tool is missing from the README or the tools reference, or when a documented count no longer matches the registry.
+
 ## 10.0.0 — Preview tokens, names instead of UUIDs, feature detection, shared deployment
 
 ### Breaking
