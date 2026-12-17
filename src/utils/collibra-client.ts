@@ -290,6 +290,27 @@ export class CollibraClient {
   }
 
   /**
+   * A call whose request or response is not JSON: multipart uploads and file
+   * downloads. Returns the raw response bytes with their content headers.
+   * Only GETs are retried: an upload that may have been applied is not resent.
+   */
+  async restCallBinary(
+    endpoint: string,
+    init: { method?: 'GET' | 'POST'; headers?: Record<string, string>; body?: Buffer } = {},
+  ): Promise<{ data: Buffer; contentType: string | null; contentDisposition: string | null }> {
+    const method = init.method ?? 'GET';
+    const url = `${this.instance.baseUrl}${endpoint}`;
+    try {
+      const response = await this.sendWithRetry(url, { method, headers: init.headers, body: init.body }, this.auth, method === 'GET');
+      const data = Buffer.from(await response.arrayBuffer());
+      if (!response.ok) throw errorFromResponse(response, data.toString('utf8'), 'REST API call failed');
+      return { data, contentType: response.headers.get('content-type'), contentDisposition: response.headers.get('content-disposition') };
+    } catch (error) {
+      throw wrapError(`Failed to call Collibra REST API (${method}) at ${url}`, describeFetchError(error, this.instance));
+    }
+  }
+
+  /**
    * Make a GraphQL query to Collibra
    */
   async graphqlQuery<T>(query: string, variables?: Record<string, any>): Promise<T> {

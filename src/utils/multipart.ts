@@ -10,7 +10,7 @@ import { randomBytes } from 'crypto';
  */
 export function buildMultipartBody(
   fields: Record<string, string>,
-  file?: { field: string; filename: string; contentType: string; content: string },
+  file?: { field: string; filename: string; contentType: string; content: string | Buffer },
 ): { body: Buffer; contentType: string } {
   const boundary = `----WofflesMCP${randomBytes(16).toString('hex')}`;
   const parts: Buffer[] = [];
@@ -19,6 +19,7 @@ export function buildMultipartBody(
     if (file.content.includes(boundary)) throw new Error('File content collides with the multipart boundary.');
     assertSafe('field name', file.field);
     assertSafe('filename', file.filename);
+    assertSafe('content type', file.contentType);
     parts.push(
       Buffer.from(
         `--${boundary}\r\n` +
@@ -26,7 +27,7 @@ export function buildMultipartBody(
           `Content-Type: ${file.contentType}\r\n\r\n`,
         'utf8',
       ),
-      Buffer.from(file.content, 'utf8'),
+      typeof file.content === 'string' ? Buffer.from(file.content, 'utf8') : file.content,
       Buffer.from('\r\n', 'utf8'),
     );
   }

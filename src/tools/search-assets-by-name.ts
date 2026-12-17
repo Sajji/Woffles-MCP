@@ -97,6 +97,7 @@ export const searchAssetsByNameTool = {
           },
         ],
       },
+      resourceTypes: { type: 'array', items: { type: 'string' }, description: 'Resource types the search was restricted to, when resource_types was given.' },
       total: { type: 'number', description: 'Total matching resources reported by Collibra.' },
       returned: { type: 'number', description: 'Number of results returned on this page.' },
       offset: { type: 'number' },
@@ -112,6 +113,22 @@ interface SearchFilter {
   field: string;
   values: string[];
 }
+
+interface SearchInField {
+  resourceType: string;
+  fields: string[];
+}
+
+// The Search API has no resource-type filter field; resource types are scoped via
+// searchInFields. These field lists cover everything the default search matches on,
+// so restricting the type does not otherwise narrow the search.
+const SEARCH_IN_FIELDS: Record<string, SearchInField> = {
+  asset: { resourceType: 'asset', fields: ['name', 'displayName', 'comments', 'tags', 'dataClassification', 'attributes'] },
+  community: { resourceType: 'community', fields: ['name', 'comments'] },
+  domain: { resourceType: 'domain', fields: ['name', 'comments'] },
+  user: { resourceType: 'user', fields: ['name'] },
+  usergroup: { resourceType: 'userGroup', fields: ['name'] },
+};
 
 export async function executeSearchAssetsByName(args: any): Promise<ToolResult> {
   const {
@@ -136,10 +153,17 @@ export async function executeSearchAssetsByName(args: any): Promise<ToolResult> 
     // Build search request body (chip pattern: wrap with wildcards)
     const keywords = search_term.includes('*') ? search_term : `*${search_term}*`;
 
-    const filters: SearchFilter[] = [];
+    let searchInFields: SearchInField[] | undefined;
     if (resource_types && resource_types.length > 0) {
-      filters.push({ field: 'resourceType', values: resource_types });
+      const unknown = resource_types.filter((t: string) => !SEARCH_IN_FIELDS[String(t).toLowerCase()]);
+      if (unknown.length > 0) {
+        throw new Error(`Unsupported resource_types: ${unknown.join(', ')}. Valid values: Asset, Domain, Community, User, UserGroup.`);
+      }
+      searchInFields = [...new Set(resource_types.map((t: string) => String(t).toLowerCase()))]
+        .map((t) => SEARCH_IN_FIELDS[t as string]);
     }
+
+    const filters: SearchFilter[] = [];
     const communityValues = [...(community_ids || []), ...(community_id ? [community_id] : [])];
     if (communityValues.length > 0) {
       filters.push({ field: 'community', values: communityValues });
@@ -170,6 +194,9 @@ export async function executeSearchAssetsByName(args: any): Promise<ToolResult> 
     if (filters.length > 0) {
       searchBody.filters = filters;
     }
+    if (searchInFields) {
+      searchBody.searchInFields = searchInFields;
+    }
 
     const response = await client.restCallWithBody<any>(
       '/rest/2.0/search',
@@ -182,6 +209,7 @@ export async function executeSearchAssetsByName(args: any): Promise<ToolResult> 
       searchTerm: search_term,
       keywords,
       filters: filters.length > 0 ? filters : 'none',
+      ...(searchInFields ? { resourceTypes: searchInFields.map((s) => s.resourceType) } : {}),
       total: response.total || 0,
       returned: response.results?.length || 0,
       offset,

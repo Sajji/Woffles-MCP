@@ -54,6 +54,9 @@ import { createAssessmentTool, executeCreateAssessment } from './create-assessme
 import { updateAssessmentTool, executeUpdateAssessment } from './update-assessment.js';
 import { editAssessmentTool, executeEditAssessment } from './edit-assessment.js';
 import { retakeAssessmentTool, executeRetakeAssessment } from './retake-assessment.js';
+import { getAssessmentQuestionnaireTool, executeGetAssessmentQuestionnaire } from './get-assessment-questionnaire.js';
+import { uploadAssessmentAttachmentTool, executeUploadAssessmentAttachment } from './upload-assessment-attachment.js';
+import { downloadAssessmentAttachmentTool, executeDownloadAssessmentAttachment } from './download-assessment-attachment.js';
 import { getApiCatalogTool, executeGetApiCatalog } from './get-api-catalog.js';
 import { getDomainTypesTool, executeGetDomainTypes } from './get-domain-types.js';
 import { getAssetStatusesTool, executeGetAssetStatuses } from './get-asset-statuses.js';
@@ -167,10 +170,13 @@ const TOOL_DEFINITIONS: Array<[any, Executor]> = [
   [searchLineageTransformationsTool, executeSearchLineageTransformations],
   [listAssessmentsTool, executeListAssessments],
   [getAssessmentTool, executeGetAssessment],
+  [getAssessmentQuestionnaireTool, executeGetAssessmentQuestionnaire],
   [getAssessmentByReviewTool, executeGetAssessmentByReview],
   [listAssessmentTemplatesTool, executeListAssessmentTemplates],
   [getAssessmentTemplateTool, executeGetAssessmentTemplate],
   [listAssessmentAttachmentsTool, executeListAssessmentAttachments],
+  [downloadAssessmentAttachmentTool, executeDownloadAssessmentAttachment],
+  [uploadAssessmentAttachmentTool, executeUploadAssessmentAttachment],
   [createAssessmentTool, executeCreateAssessment],
   [updateAssessmentTool, executeUpdateAssessment],
   [editAssessmentTool, executeEditAssessment],

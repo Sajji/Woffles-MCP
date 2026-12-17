@@ -10,9 +10,18 @@
   - Users, groups and roles are never deleted: users and roles are disabled instead.
   - Built-in guards: system groups and roles are refused. The service account cannot disable itself or remove its own administration rights. Previews warn when the account lacks `USER_ADMINISTRATION`, and report the license type of affected users.
 - **`undo_write` reverses user administration changes.** These tools record the REST calls that reverse their write in the audit entry, and `undo_write` replays them in order. If one of those calls fails, the later ones are skipped and reported. This keeps an offboard hand-over in place, for example, when re-assigning the old owner fails. Applied results carry `undo.seq`.
+- **Filling out assessments.** The Assessments API publishes no question types or choices, so they are now learned from other assessments of the same template version.
+  - `get_assessment_questionnaire` (read) lists each question with its current answer, the answer type to use, the known choices, and progress (answered / total, unanswered ids). For a DRAFT it suggests the review domain other assessments of the template use.
+  - `edit_assessment` answers every type: ASSETS (UUID or exact name), USERORGROUPS (users by name or email, groups by name), and ATTACHMENTS (attachment id or file name) were added. Choices can be given by label. New `clear_answer` op. A submit preview lists unanswered questions and warns when no review domain is set. Answer, comment, name, owner, assignee and visibility changes can be reverted with `undo_write`; status changes cannot (Collibra only moves forward).
+  - `create_assessment` takes typed `answers` (the same fields as `set_answer`) and reports progress. Without `assessment_review_domain_id` it names the domain to use.
+  - `upload_assessment_attachment` (write, base64, at most 5 MB) and `download_assessment_attachment` (text inline, otherwise base64).
+  - The `collibra/assessments` skill walks through drafting answers from the asset's metadata, reviewing them with the user, and submitting.
 
 ### Fixed
 - **Users are found by email address.** Collibra's default user search leaves out the email field, so a user whose username differs from their email could not be resolved by email in any tool that takes a user.
+- **`edit_assessment` answers were rejected or garbled.** Every answer edit re-sent the unanswered questions without an answer, which Collibra rejects (HTTP 400) — so answering failed on any assessment with an unanswered question. ITEMS answers were sent as plain strings (also HTTP 400). Now only the edited questions are sent, ITEMS answers are `{id, value}` choices, and unknown question ids or choices are refused instead of being silently ignored or stored as "other".
+- **Submitting an assessment failed with a bare HTTP 500** when it had no Assessment Review domain. The error now names the cause and the fix (`set_review_domain`).
+- **An answer to the AI Foundry project question could break assessment listing for everyone.** Any answer to `project_id` on the "Data and AI Models" template fails with HTTP 500 and leaves the assessment unreadable, and every assessment list that includes it then fails too (verified on a live instance). `edit_assessment` and `create_assessment` now refuse that question, and `get_assessment_questionnaire` marks it `uiOnly`; answer it in the Collibra UI. When any other PATCH fails with a server error, the tool re-reads the assessment and, if it can no longer be read, says so and tells you to delete and recreate it.
 
 ### Changed
 - `edit_asset` resolves roles and owners through the new shared `src/utils/principals.ts`. Behaviour is unchanged.

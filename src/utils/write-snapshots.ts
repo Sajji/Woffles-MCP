@@ -53,18 +53,23 @@ export function createdAssetIds(tool: string, structured: unknown): string[] {
 }
 
 const INVERSE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+/** Besides Core REST, an assessment may be PATCHed back (edit_assessment). */
+const ASSESSMENT_PATH = /^\/rest\/assessments\/v2\/assessments\/[0-9a-fA-F-]{36}$/;
+const isInversePath = (method: string, path: string) =>
+  path.startsWith('/rest/2.0/') || (method === 'PATCH' && ASSESSMENT_PATH.test(path));
 
 /**
  * The inverse REST calls a tool put in its applied result under `_undo`. Only
- * Core REST paths are accepted. The field is internal: auditedExecute moves it
- * into the audit entry and removes it from what the client sees.
+ * Core REST paths, and PATCHes of a single assessment, are accepted. The field
+ * is internal: auditedExecute moves it into the audit entry and removes it from
+ * what the client sees.
  */
 export function inverseOpsOf(structured: unknown): InverseOp[] {
   const ops = (structured as any)?._undo;
   if (!Array.isArray(ops)) return [];
   return ops.filter(
     (o: any): o is InverseOp =>
-      o && INVERSE_METHODS.has(o.method) && typeof o.path === 'string' && o.path.startsWith('/rest/2.0/') && typeof o.description === 'string',
+      o && INVERSE_METHODS.has(o.method) && typeof o.path === 'string' && isInversePath(o.method, o.path) && typeof o.description === 'string',
   );
 }
 
@@ -186,7 +191,7 @@ export async function planRestore(client: CollibraClient, entry: AuditEntry): Pr
     actions.push({ action: 'rest_call', method: op.method, path: op.path, ...(op.body !== undefined ? { body: op.body } : {}), description: op.description });
   }
   if (entry.inverseOps?.length) {
-    notes.push('These calls reverse the original write as recorded; changes made since by anyone to the same users, groups, roles or responsibilities are overwritten.');
+    notes.push('These calls reverse the original write as recorded; changes made since by anyone to the same resources are overwritten.');
   }
   return { actions, notes };
 }

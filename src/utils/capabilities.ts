@@ -61,6 +61,7 @@ export const CAPABILITIES = {
     tools: [
       'list_assessments', 'get_assessment', 'get_assessment_by_review', 'list_assessment_templates', 'get_assessment_template',
       'list_assessment_attachments', 'create_assessment', 'update_assessment', 'edit_assessment', 'retake_assessment',
+      'get_assessment_questionnaire', 'upload_assessment_attachment', 'download_assessment_attachment',
     ],
   },
   dataContracts: {

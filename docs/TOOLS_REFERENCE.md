@@ -829,6 +829,21 @@ Retrieve full details of a single assessment by UUID, including all Q&A content 
 
 ---
 
+### get_assessment_questionnaire
+
+The fill-out view of an assessment, for answering it with `edit_assessment`. Collibra does not publish question types or choices (a template has no questions; an unanswered question has only its id, name and description), so they are learned from up to 200 other assessments of the same template version.
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `instance_name` | Yes | Collibra instance name |
+| `assessment_id` | No* | UUID of the assessment (*or `assessment_name`) |
+| `assessment_name` | No* | Exact assessment name |
+| `unanswered_only` | No | Only list unanswered questions (default `false`) |
+
+**Returns:** the assessment summary; `progress` (`answered`, `total`, `unanswered` ids); `questions[]` with `id`, `name`, `description`, `answered`, `answer`, `comments`, `answerType`, `answerTypeSource` (`current`, `observed` or `unknown` — pass `answer_type` for unknown), `knownChoices` (`{id, label}` — only choices someone has picked) and `allowsOther`; `learnedFrom.assessmentsSampled`; and for a DRAFT, `suggestedReviewDomain` (where submitted reviews of this template go). Required and conditional questions are not reported by Collibra.
+
+---
+
 ### get_assessment_by_review
 
 Reverse lookup — find an assessment by its associated Assessment Review asset UUID in the Collibra catalog.
@@ -886,6 +901,36 @@ List file attachments for a specific assessment.
 
 ---
 
+### upload_assessment_attachment
+
+Upload a file (evidence) to an assessment; use the returned attachment id (or the file name) in an ATTACHMENTS answer with `edit_assessment`.
+
+> **Write operation** — previews with `confirm=false`; uploads with `confirm=true` and the preview's `previewToken`. Not undoable (the API has no attachment delete).
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `instance_name` | Yes | Collibra instance name |
+| `assessment_id` | Yes | UUID of the assessment |
+| `file_name` | Yes | File name with extension |
+| `content_base64` | Yes | File content, base64-encoded (a `data:` URL prefix is accepted). At most 5 MB decoded. |
+| `content_type` | No | MIME type. Default: from the file extension, else `application/octet-stream`. |
+| `confirm` | No | `false` (default) = preview; `true` = upload |
+
+---
+
+### download_assessment_attachment
+
+Download an attachment of an assessment by `attachment_id` or `file_name`. Text files (text/*, JSON, XML, YAML, CSV) come back as `encoding: "utf8"` text, others as `encoding: "base64"`. Files over 5 MB return metadata only.
+
+| Parameter | Required | Description |
+|-----------|----------|-------------|
+| `instance_name` | Yes | Collibra instance name |
+| `assessment_id` | Yes | UUID of the assessment |
+| `attachment_id` | No* | UUID of the attachment (*or `file_name`) |
+| `file_name` | No* | Attachment file name (case-insensitive) |
+
+---
+
 ### create_assessment
 
 Create a new assessment from a template, optionally linked to a Collibra asset.
@@ -902,10 +947,13 @@ Create a new assessment from a template, optionally linked to a Collibra asset.
 | `owner_id` | No | The assessment owner (UUID, username, email address or full name). Defaults to the authenticated user. |
 | `assignees` | No | Raw JSON string. Example: `[{"type":"USER","id":"uuid"},{"type":"GROUP","id":"uuid"}]` |
 | `is_visible_to_everyone` | No | `true` to make visible to all users. Default: `false` (owner + assignees only). |
-| `assessment_review_domain_id` | No | UUID of the domain where the Assessment Review asset will be created. |
-| `content` | No | Raw JSON string of initial Q&A answers. Example: `[{"id":"questionId","answer":{"type":"BOOLEAN","value":true},"comments":"note"}]` |
+| `assessment_review_domain_id` | No | UUID of the domain where the Assessment Review asset will be created. Needed to submit; when omitted, the result's `reviewDomainHint` names the domain other assessments of the template use. |
+| `answers` | No | Typed initial answers, same fields as `edit_assessment` `set_answer` (`question_id`, `value` / `items` / `assets` / `users_or_groups`, `answer_type`, `comments`). Applied right after creation; if one cannot be resolved, none are applied and `answers.errors` explains why (the assessment stays an unanswered DRAFT). |
+| `content` | No | Legacy alternative to `answers`: raw JSON string of initial Q&A answers. Example: `[{"id":"questionId","answer":{"type":"BOOLEAN","value":true},"comments":"note"}]` |
 
 **Answer types:** `TEXT`, `HTML`, `DATE` (yyyy-MM-dd), `BOOLEAN`, `ITEMS`, `NUMBER`, `EXPRESSION`, `ASSETS`, `USERORGROUPS`, `ATTACHMENTS`.
+
+**Returns:** the created assessment, `progress` (answered / total, unanswered ids), and `answers` when typed answers were given. With typed answers and a `status`, the status is applied in a separate request after the answers, and the result is reported in `statusChange`, so a refused status change never loses the answers.
 
 ---
 
@@ -1361,9 +1409,11 @@ get_asset_by_id (includes responsibilities) or get_asset_responsibilities (with 
 search_assets_by_name (find the AI Use Case) → list_assessments (asset_id=<uuid>) → get_assessment (read Q&A)
 ```
 
-### AI Use Case — Create and Submit an Assessment
+### AI Use Case — Create, Fill Out and Submit an Assessment
 ```
-list_assessment_templates (find template) → create_assessment (template_id, asset_id) → update_assessment (status=SUBMITTED)
+list_assessment_templates (find template) → create_assessment (template_id, asset_id, assessment_review_domain_id)
+  → get_assessment_questionnaire (question ids, answer types, known choices)
+  → edit_assessment (set_answer ops, preview → confirm) → edit_assessment (set_status SUBMITTED)
 ```
 
 ### Bulk Attribute Update
@@ -1424,7 +1474,7 @@ At least one of the four content filters is required. String matching is case-se
 
 ### edit_assessment *(write)*
 
-Edit a conducted assessment via typed operations applied as a **single atomic PATCH** (all-or-nothing). Prefer this over the deprecated `update_assessment`.
+Edit a conducted assessment via typed operations applied as a **single atomic PATCH** (all-or-nothing). Prefer this over the deprecated `update_assessment`. Only the edited questions are sent; Collibra merges them, so unedited questions keep their answers.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|
@@ -1435,14 +1485,25 @@ Edit a conducted assessment via typed operations applied as a **single atomic PA
 | `confirm` | No | `false` (default) = preview; `true` = apply |
 
 **Operations:**
-- `set_answer` — `question_id` + `value` (TEXT/HTML/EXPRESSION/NUMBER/BOOLEAN/DATE) or `items` (ITEMS); `answer_type` required for not-yet-answered questions; optional `comments`. ASSETS/USERORGROUPS/ATTACHMENTS are not supported.
-- `set_status` — `value`: DRAFT, SUBMITTED, or OBSOLETE
+- `set_answer` — `question_id` plus one of:
+  - `value` — TEXT / HTML / EXPRESSION (string), NUMBER, BOOLEAN, DATE (`yyyy-MM-dd`)
+  - `items` — ITEMS: choice labels or ids, matched against the known choices; `{id, value}` for a choice nobody has picked yet; `{id: "other", value: "<text>"}` for a free-text Other
+  - `assets` — ASSETS: asset UUIDs or exact names
+  - `users_or_groups` — USERORGROUPS: `{type: USER, id: UUID / username / email / full name}` or `{type: GROUP, id: UUID / name}`
+  - `attachments` — ATTACHMENTS: attachment UUIDs or file names already uploaded to the assessment
+
+  Optional `comments` (alone, it keeps the current answer). The answer type is taken from the current answer, else learned from other assessments of the template version, else from the field used (`items`, `assets`, …, boolean or number `value`); otherwise pass `answer_type` (free text is usually `HTML`).
+- `clear_answer` — `question_id`. TEXT/HTML/EXPRESSION clear to empty and list types are removed; BOOLEAN, NUMBER and DATE answers cannot be cleared.
+- `set_status` — `value`: DRAFT, SUBMITTED, or OBSOLETE. Collibra only moves forward (DRAFT → SUBMITTED → OBSOLETE). Submitting needs an Assessment Review domain — without one Collibra fails with HTTP 500 — so the preview warns and suggests the domain other assessments of the template use, and lists unanswered questions.
 - `set_name` — `value`: the new name
 - `set_owner` — `owner_id`: the new owner (UUID, username, email address or full name)
 - `set_assignees` — `assignees`: full replacement list of `{type: USER|GROUP, id}`; a USER `id` may be a UUID, username, email address or full name, a GROUP `id` must be a UUID
 - `set_visibility` — `visible`: boolean
+- `set_review_domain` — `domain_id`: UUID of the domain where the Assessment Review asset is created on submit
 
-Answer edits are merged into the current content, so unedited questions keep their answers.
+Unknown question ids and unknown choices are refused before anything is sent (Collibra would silently ignore the first and store the second as "other"). After applying, any answer Collibra stored differently from what was sent is reported in `warnings`. The preview's `undo` says what `undo_write` can reverse: answers, comments, name, owner, assignees and visibility — not status or review domain changes.
+
+The AI Foundry project question (`project_id` on the "Data and AI Models" template) is refused: Collibra fails any answer to it with HTTP 500 and the assessment can no longer be read, which also breaks every assessment list that includes it. Answer it in the Collibra UI. When any other PATCH fails with a server error, the tool re-reads the assessment and reports if it has become unreadable, so it can be deleted and recreated.
 
 ---
 
@@ -1875,7 +1936,9 @@ Revert an earlier applied write by its audit `seq`. It restores asset name, disp
 
 It also deletes assets created by `create_asset`, `add_business_term` and `bulk_create_assets`, and reverses user administration changes from `manage_users`, `manage_user_groups`, `manage_roles`, `manage_responsibilities` and `user_lifecycle` by replaying the inverse REST calls recorded with the write. Created users and roles are disabled, not deleted. If one recorded call fails, the later ones are skipped and reported, so an offboard hand-over is never removed before the original owner is back.
 
-Not reverted: relations, tags, `edit_asset` responsibilities, deletions, workflows, assessments, group creation and operating-model changes. The restore is diffed against the current state, so later edits to the same attributes are overwritten. Two-step: `confirm=false` (default) previews the exact actions; `confirm=true` with the preview's `previewToken` as `preview_token` applies them. An entry can only be undone once.
+`edit_assessment` answer, comment, name, owner, assignee and visibility changes are reverted the same way (a PATCH restoring the previous values; a newly answered question is cleared again, except BOOLEAN, NUMBER and DATE answers, which Collibra cannot clear).
+
+Not reverted: relations, tags, `edit_asset` responsibilities, deletions, workflows, assessment creation, status changes, review domains and attachment uploads, group creation and operating-model changes. The restore is diffed against the current state, so later edits to the same attributes are overwritten. Two-step: `confirm=false` (default) previews the exact actions; `confirm=true` with the preview's `previewToken` as `preview_token` applies them. An entry can only be undone once.
 
 | Parameter | Required | Description |
 |-----------|----------|-------------|

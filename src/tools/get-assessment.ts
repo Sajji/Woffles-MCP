@@ -53,6 +53,7 @@ export async function executeGetAssessment(args: any): Promise<ToolResult> {
     instance: instance_name,
     ...(assessment_id ? {} : { lookedUpBy: 'assessmentReviewId', assessmentReviewId: assessment_review_id }),
   }, [
+    { tool: 'get_assessment_questionnaire', args: { instance_name, assessment_id: id }, why: 'Fill-out view: answer types, known choices and what is unanswered.' },
     { tool: 'edit_assessment', args: { instance_name, assessment_id: id, operations: [{ op: 'set_status', value: '<new status>' }] }, why: 'Edit the assessment (answers, status, owner, assignees, visibility) via typed operations.' },
     { tool: 'list_assessment_attachments', args: { instance_name, assessment_id: id }, why: 'List attached evidence files.' },
     { tool: 'retake_assessment', args: { instance_name, assessment_id: id }, why: 'Spawn a new iteration based on this one.' },

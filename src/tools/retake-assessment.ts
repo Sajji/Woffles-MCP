@@ -63,7 +63,7 @@ export async function executeRetakeAssessment(args: any): Promise<ToolResult> {
     retaken: true,
     originAssessmentId: assessment_id,
   }, [
-    { tool: 'get_assessment', args: { instance_name, assessment_id: '<new id from response>' }, why: 'Fetch the newly spawned iteration.' },
+    { tool: 'get_assessment_questionnaire', args: { instance_name, assessment_id: response?.id ?? '<new id from response>' }, why: 'See the questions, answer types and known choices of the new iteration.' },
     { tool: 'edit_assessment', args: { instance_name, assessment_id: '<new id from response>', operations: [{ op: 'set_answer', question_id: '<question id>', value: '<answer>' }] }, why: 'Answer the questions in the new iteration.' },
   ]);
 }

@@ -18,6 +18,7 @@ const GENERIC = '00000000-0000-0000-0000-000000007038';
 const MEASURE_REL = '00000000-0000-0000-0000-000000007200';
 
 const requests: { path: string; query: URLSearchParams }[] = [];
+const searchBodies: any[] = [];
 let server: Server;
 let dir: string;
 let registry: typeof import('../src/tools/index.js');
@@ -33,6 +34,12 @@ beforeAll(async () => {
     const list = (results: any[]) => send({ results, total: results.length });
 
     switch (url.pathname) {
+      case '/rest/2.0/search': {
+        let raw = '';
+        req.on('data', (c) => { raw += c; });
+        req.on('end', () => { searchBodies.push(JSON.parse(raw)); list([]); });
+        return;
+      }
       case '/rest/2.0/workflowTasks':
         return list([{ id: 't1', title: 'Approve', createTime: 1700000000000, owner: { id: 'u1', userName: 'jo' }, candidateUsers: [{ id: 'u2', userName: 'al' }], formKeyAvailable: true }]);
       case '/rest/2.0/users':
@@ -125,6 +132,16 @@ describe('query parameters match the REST API', () => {
     await call('find_users', { only_enabled: false });
     expect(lastQuery('/rest/2.0/users').get('includeDisabled')).toBe('true');
     expect(lastQuery('/rest/2.0/users').has('onlyEnabledUsers')).toBe(false);
+  });
+
+  it('search_assets_by_name scopes resource_types via searchInFields, not a filter', async () => {
+    await call('search_assets_by_name', { search_term: 'x', resource_types: ['Asset', 'usergroup'] });
+    const body = searchBodies.at(-1);
+    expect(body.filters).toBeUndefined();
+    expect(body.searchInFields.map((s: any) => s.resourceType)).toEqual(['asset', 'userGroup']);
+
+    const bad = await call('search_assets_by_name', { search_term: 'x', resource_types: ['Table'] });
+    expect(bad.message).toMatch(/Unsupported resource_types: Table/);
   });
 });
 

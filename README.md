@@ -166,11 +166,15 @@ The Star Wars source is **opt-in** (set `enabled: true` under the optional `exte
 |------|-------------|
 | `list_assessments` | List assessments — filter by assetId (e.g. AI Use Case UUID), status, templateId, name, or date range |
 | `get_assessment` | Full assessment details: Q&A content, owner, assignees, status, template, dates, and review asset link |
+| `get_assessment_questionnaire` | Fill-out view: each question's answer type and known choices (learned from other assessments of the template), current answers, and progress |
 | `get_assessment_by_review` | Reverse lookup — find an assessment by its associated Assessment Review asset UUID *(legacy — use `get_assessment`)* |
 | `list_assessment_templates` | Browse available templates — filter by name, status, or assetTypeId |
 | `get_assessment_template` | Full template details: version, assetType, retakePermission policy, notification settings |
 | `list_assessment_attachments` | List file attachments for an assessment (IDs, filenames, upload metadata) |
-| `create_assessment` | Create a new assessment linked to an asset, with optional initial Q&A answers *(write)* |
+| `download_assessment_attachment` | Download an attachment (text inline, other files as base64) |
+| `upload_assessment_attachment` | Upload an evidence file (base64) for an ATTACHMENTS answer *(write)* |
+| `create_assessment` | Start a new assessment linked to an asset, with optional typed initial answers *(write)* |
+| `edit_assessment` | Answer questions (every answer type), clear answers, submit, and change owner, assignees or visibility — one atomic, previewed, undoable PATCH *(write)* |
 | `update_assessment` | Update status, answers, owner, assignees, or visibility of an assessment *(write)* *(legacy — use `edit_assessment`)* |
 | `retake_assessment` | Start a new revision of a submitted assessment *(write)* |
 
@@ -240,7 +244,9 @@ Works with Basic or session auth (no OAuth or Collibra AI needed). Users, groups
 | `remove_data_classification_match` | Remove a classification match (preview → confirm) |
 | `init_data_contract` | Initialize a data contract governing a Data Product Port (optional initial manifest) *(legacy — use `push_data_contract_manifest` (mode init))* |
 | `push_data_contract_manifest` | Upload a new data contract manifest version |
-| `create_assessment` | Create a new assessment linked to an asset or template |
+| `create_assessment` | Create a new assessment linked to an asset or template, with optional typed answers |
+| `edit_assessment` | Answer questions and edit or submit an assessment (preview → confirm) |
+| `upload_assessment_attachment` | Upload an evidence file to an assessment (preview → confirm) |
 | `update_assessment` | Update status, answers, owner, assignees, or visibility *(legacy — use `edit_assessment`)* |
 | `retake_assessment` | Start a new revision of a submitted assessment |
 | `edit_asset` | Multi-op edit on a single asset (attribute updates, property changes, relation ops, tag add, responsibility assign/unassign) |
@@ -488,7 +494,7 @@ registered the same way.
 │   ├── config.ts                         # Configuration loader
 │   ├── types.ts                          # TypeScript type definitions
 │   ├── tools/
-│   │   ├── index.ts                              # Tool registry (112 tools, 18 legacy-hidden)
+│   │   ├── index.ts                              # Tool registry (115 tools, 18 legacy-hidden)
 │   │   ├── get-asset-types.ts                    # Asset type definitions
 │   │   ├── get-communities.ts                    # Community hierarchy
 │   │   ├── get-domains.ts                        # Domain listing
@@ -567,7 +573,7 @@ registered the same way.
 │   │   ├── manage-users.ts / manage-user-groups.ts / manage-roles.ts / manage-responsibilities.ts  # User admin (write)
 │   │   ├── user-lifecycle.ts                     # Onboard / clone access / offboard (write)
 │   │   └── access-review.ts                      # Admins, orphaned ownership, empty groups, licenses
-│   │   # (tool registry index.ts registers all 112 tools)
+│   │   # (tool registry index.ts registers all 115 tools)
 │   └── utils/
 │       ├── collibra-client.ts            # REST + GraphQL client (Basic + session auth) with URL helpers
 │       ├── usage-analytics.ts            # Usage Analytics API helpers (dates, filters, pivots)

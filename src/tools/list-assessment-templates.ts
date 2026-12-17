@@ -30,7 +30,7 @@ export const listAssessmentTemplatesTool = {
       },
       asset_type_id: {
         type: 'string',
-        description: 'Optional: UUID of the asset type to filter templates that apply to that type (e.g., the AI Use Case asset type UUID)',
+        description: 'Optional: UUID of the asset type to filter templates that apply to that type (e.g., the AI Use Case asset type UUID). Templates defined on a parent type (e.g., Business Asset) are included, so results can carry a different assetType.id.',
       },
       latest_version_only: {
         type: 'boolean',

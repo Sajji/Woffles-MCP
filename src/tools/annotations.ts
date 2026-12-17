@@ -38,6 +38,7 @@ export const WRITE_TOOL_HINTS: Record<string, WriteHints> = {
   update_assessment: { destructive: true, idempotent: true },
   edit_assessment: { destructive: true, idempotent: false },
   retake_assessment: { destructive: false, idempotent: false },
+  upload_assessment_attachment: { destructive: false, idempotent: false },
   create_community: { destructive: false, idempotent: true },
   create_domain: { destructive: false, idempotent: true },
   create_relation: { destructive: false, idempotent: true },
